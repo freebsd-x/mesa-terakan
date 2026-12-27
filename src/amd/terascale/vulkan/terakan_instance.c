@@ -122,7 +122,6 @@ terakan_instance_logv(struct terakan_instance const * const instance,
    char * const message = alloca(message_size);
    vsnprintf(message, message_size, format, arguments);
    terakan_instance_log(instance, level, file, line, message);
-   terakan_instance_host_free(instance, NULL, message);
 }
 
 void

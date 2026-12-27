@@ -93,7 +93,6 @@ terakan_device_logv(struct terakan_device const * const device, enum mesa_log_le
    char * const message = alloca(message_size);
    vsnprintf(message, message_size, format, arguments);
    terakan_device_log(device, level, file, line, message);
-   terakan_device_host_free(device, NULL, message);
 }
 
 void
