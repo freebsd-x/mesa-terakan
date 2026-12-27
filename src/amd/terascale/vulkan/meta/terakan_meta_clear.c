@@ -396,11 +396,19 @@ terakan_vk_CmdClearColorImage(VkCommandBuffer const commandBuffer, VkImage const
    struct terakan_gfx_command_writer * const command_writer =
       terakan_vk_command_buffer_from_handle(commandBuffer)->core.command_writer.gfx;
 
-   static struct terakan_meta_config_draw_begin_options const meta_begin_options = {
+   /* Prior to R9xx, the rasterization sample count is also the sample count, and thus the memory
+    * layout, of the render targets: with 1 sample, only a part of a multisampled image is cleared.
+    */
+   struct terakan_meta_config_draw_begin_options const meta_begin_options = {
       .vgt_primitive_type = V_008958_DI_PT_RECTLIST,
       .cb_and_db_shader_control_mode =
          TERAKAN_META_CONFIG_DRAW_BEGIN_CB_MODE_NORMAL_WITH_RTV_AND_DYNAMIC_DB_SHADER_CONTROL,
-      .rasterization = {.enable = true},
+      .rasterization =
+         {
+            .enable = true,
+            .msaa_num_samples_log2 = image->extent.samples_log2,
+            .msaa_num_anchor_samples_log2 = image->extent.samples_log2,
+         },
    };
    terakan_meta_config_draw_begin(command_writer, &meta_begin_options);
    terakan_meta_config_draw_set_sq_pgm_vs(command_writer,
@@ -541,7 +549,8 @@ terakan_vk_CmdClearAttachments(VkCommandBuffer const commandBuffer, uint32_t con
    struct terakan_screen_rect const render_area =
       terakan_app_config_draw_get_pa_vport_render_area(&command_writer->app_config_draw);
 
-   static struct terakan_meta_config_draw_begin_options const meta_begin_options = {
+   /* The sample count is set for each attachment before clearing it. */
+   struct terakan_meta_config_draw_begin_options meta_begin_options = {
       .vgt_primitive_type = V_008958_DI_PT_RECTLIST,
       .cb_and_db_shader_control_mode = TERAKAN_META_CONFIG_DRAW_BEGIN_CB_MODE_DYNAMIC,
       .rasterization =
@@ -550,7 +559,6 @@ terakan_vk_CmdClearAttachments(VkCommandBuffer const commandBuffer, uint32_t con
             .db_explicit = true,
          },
    };
-   terakan_meta_config_draw_begin(command_writer, &meta_begin_options);
 
    /* Depth / stencil attachment. */
 
@@ -569,6 +577,16 @@ terakan_vk_CmdClearAttachments(VkCommandBuffer const commandBuffer, uint32_t con
    }
 
    if (depth_stencil_clear_aspects) {
+      /* Prior to R9xx, the rasterization sample count is also the sample count, and thus the memory
+       * layout, of the depth / stencil and color targets: with 1 sample, only a part of a
+       * multisampled attachment is cleared.
+       */
+      meta_begin_options.rasterization.msaa_num_samples_log2 =
+         G_028040_NUM_SAMPLES(depth_stencil_descriptor.z_info);
+      meta_begin_options.rasterization.msaa_num_anchor_samples_log2 =
+         meta_begin_options.rasterization.msaa_num_samples_log2;
+      terakan_meta_config_draw_begin(command_writer, &meta_begin_options);
+
       uint32_t db_depth_control = 0;
       if (depth_stencil_clear_aspects & VK_IMAGE_ASPECT_DEPTH_BIT) {
          if (G_028040_FORMAT(depth_stencil_descriptor.z_info) !=
@@ -648,6 +666,24 @@ terakan_vk_CmdClearAttachments(VkCommandBuffer const commandBuffer, uint32_t con
    /* Color attachments. */
 
    if (color_clear_attachments) {
+      /* All the attachments of a render pass instance the hardware can draw to have the same sample
+       * count prior to R9xx, take it from the first one bound.
+       */
+      meta_begin_options.rasterization.msaa_num_samples_log2 = 0;
+      u_foreach_bit (color_attachment_index, color_clear_attachments) {
+         struct terakan_app_config_draw_cb_color_rtv const * const sample_count_rtv =
+            terakan_app_config_draw_get_cb_color_rtv(&command_writer->app_config_draw,
+                                                     color_attachment_index);
+         if (terakan_color_descriptor_is_bound(sample_count_rtv->bo, &sample_count_rtv->color)) {
+            meta_begin_options.rasterization.msaa_num_samples_log2 =
+               G_028C74_NUM_SAMPLES(sample_count_rtv->color.attrib);
+            break;
+         }
+      }
+      meta_begin_options.rasterization.msaa_num_anchor_samples_log2 =
+         meta_begin_options.rasterization.msaa_num_samples_log2;
+      terakan_meta_config_draw_begin(command_writer, &meta_begin_options);
+
       terakan_meta_config_draw_set_db_depth_control(command_writer, 0);
 
       terakan_meta_config_draw_set_cb_color_control_for_mode(command_writer, V_028808_CB_NORMAL);
