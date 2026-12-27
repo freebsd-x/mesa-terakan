@@ -100,6 +100,12 @@ enum terakan_meta_shader_index {
    TERAKAN_META_SHADER_COPY_IMAGE_PS,
    TERAKAN_META_SHADER_COPY_EXPAND_3X_PS,
 
+   /* Multisampled color attachment resolving: sample 0 alone, or the average of all samples. */
+   TERAKAN_META_SHADER_RESOLVE_SAMPLE_ZERO_PS,
+   TERAKAN_META_SHADER_RESOLVE_2X_PS,
+   TERAKAN_META_SHADER_RESOLVE_4X_PS,
+   TERAKAN_META_SHADER_RESOLVE_8X_PS,
+
    /* Z pass query accumulation shader indices for each render backend count must be consecutive. */
    TERAKAN_META_SHADER_QUERY_ACCUM_ZPASS_1_RB_VS,
    TERAKAN_META_SHADER_QUERY_ACCUM_ZPASS_2_RB_VS,
@@ -150,6 +156,17 @@ void terakan_meta_query_accum(
    struct terakan_bo const * dst_uav_bo, uint64_t dst_uav_va, unsigned dst_uav_dwords);
 
 /* Initializes the offset constants for the pipeline statistics query result copy shaders. */
+struct terakan_vk_image_view;
+
+/* Resolves `layer_count` layers of a multisampled color attachment into a single-sampled one, in
+ * `area`, with a meta draw: must be called outside a render pass instance, when the attachments
+ * of the application aren't bound anymore.
+ */
+void terakan_meta_resolve_color_attachment(struct terakan_gfx_command_writer * command_writer,
+                                           struct terakan_vk_image_view const * src_view,
+                                           struct terakan_vk_image_view const * dst_view,
+                                           VkRect2D area, uint32_t layer_count, bool sample_zero);
+
 void terakan_meta_query_copy_init_offsets(VkQueryPipelineStatisticFlags flags,
                                           int8_t * offsets_32_bit_out, int8_t * offsets_64_bit_out);
 

@@ -22,6 +22,7 @@
  */
 
 #include "terakan_descriptor.h"
+#include "meta/terakan_meta.h"
 #include "terakan_vk_command_buffer.h"
 #include "terakan_vk_entrypoints.h"
 #include "terakan_vk_image.h"
@@ -200,6 +201,35 @@ terakan_vk_CmdBeginRendering(VkCommandBuffer const commandBuffer,
       terakan_app_config_draw_set_cb_color_rtv(config, color_attachment_index, NULL, NULL, NULL);
    }
 
+   /* What `vkCmdEndRendering` is to resolve (not when this instance is only suspended there). */
+   struct terakan_vk_command_buffer * const vk_command_buffer =
+      terakan_vk_command_buffer_from_handle(commandBuffer);
+   vk_command_buffer->color_resolve_.attachments = 0;
+   vk_command_buffer->color_resolve_.sample_zero_attachments = 0;
+   vk_command_buffer->color_resolve_.area = pRenderingInfo->renderArea;
+   vk_command_buffer->color_resolve_.layer_count = layer_count_minus_1 + 1;
+   if (!(pRenderingInfo->flags & VK_RENDERING_SUSPENDING_BIT)) {
+      u_foreach_bit (color_attachment_index, color_attachments_bound) {
+         VkRenderingAttachmentInfo const * const color_attachment =
+            &pRenderingInfo->pColorAttachments[color_attachment_index];
+         struct terakan_vk_image_view const * const resolve_view =
+            terakan_vk_image_view_from_handle(color_attachment->resolveImageView);
+         if (resolve_view == NULL ||
+             !(color_attachment->resolveMode &
+               (VK_RESOLVE_MODE_AVERAGE_BIT | VK_RESOLVE_MODE_SAMPLE_ZERO_BIT))) {
+            continue;
+         }
+         vk_command_buffer->color_resolve_.src_views[color_attachment_index] =
+            terakan_vk_image_view_from_handle(color_attachment->imageView);
+         vk_command_buffer->color_resolve_.dst_views[color_attachment_index] = resolve_view;
+         vk_command_buffer->color_resolve_.attachments |= BITFIELD_BIT(color_attachment_index);
+         if (color_attachment->resolveMode == VK_RESOLVE_MODE_SAMPLE_ZERO_BIT) {
+            vk_command_buffer->color_resolve_.sample_zero_attachments |=
+               BITFIELD_BIT(color_attachment_index);
+         }
+      }
+   }
+
    struct terakan_screen_rect const render_area = terakan_vk_rect_to_screen_rect(
       pRenderingInfo->renderArea,
       (struct terakan_screen_rect){
@@ -222,15 +252,30 @@ terakan_vk_CmdBeginRendering(VkCommandBuffer const commandBuffer,
 VKAPI_ATTR void VKAPI_CALL
 terakan_vk_CmdEndRendering(UNUSED VkCommandBuffer const commandBuffer)
 {
-   /* TODO(Triang3l): Resolve the attachments. */
-
+   struct terakan_vk_command_buffer * const vk_command_buffer =
+      terakan_vk_command_buffer_from_handle(commandBuffer);
    struct terakan_app_config_draw * const config =
-      &terakan_vk_command_buffer_from_handle(commandBuffer)
-          ->core.command_writer.gfx->app_config_draw;
+      &vk_command_buffer->core.command_writer.gfx->app_config_draw;
    terakan_app_config_draw_set_pa_vport_render_area(config, (struct terakan_screen_rect){});
    terakan_app_config_draw_set_db_depth_stencil_buffer(config, NULL, NULL);
    for (unsigned color_attachment_index = 0;
         color_attachment_index < TERAKAN_VK_STATE_MAX_COLOR_ATTACHMENTS; ++color_attachment_index) {
       terakan_app_config_draw_set_cb_color_rtv(config, color_attachment_index, NULL, NULL, NULL);
+   }
+
+   /* The multisampled color attachments into their resolve attachments, now that the attachments
+    * aren't bound.
+    * TODO: Depth and stencil resolving.
+    */
+   uint32_t const color_resolve_attachments = vk_command_buffer->color_resolve_.attachments;
+   vk_command_buffer->color_resolve_.attachments = 0;
+   u_foreach_bit (color_attachment_index, color_resolve_attachments) {
+      terakan_meta_resolve_color_attachment(
+         vk_command_buffer->core.command_writer.gfx,
+         vk_command_buffer->color_resolve_.src_views[color_attachment_index],
+         vk_command_buffer->color_resolve_.dst_views[color_attachment_index],
+         vk_command_buffer->color_resolve_.area, vk_command_buffer->color_resolve_.layer_count,
+         (vk_command_buffer->color_resolve_.sample_zero_attachments &
+          BITFIELD_BIT(color_attachment_index)) != 0);
    }
 }

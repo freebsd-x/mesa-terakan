@@ -29,6 +29,7 @@
 #include "util/bitset.h"
 #include "vk_command_buffer.h"
 #include "vk_command_pool.h"
+#include "vk_limits.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -43,6 +44,11 @@ struct terakan_vk_command_pool {
 VK_DEFINE_NONDISP_HANDLE_CASTS(terakan_vk_command_pool, vk.base, VkCommandPool,
                                VK_OBJECT_TYPE_COMMAND_POOL)
 
+struct terakan_vk_image_view;
+
+/* `TERAKAN_VK_STATE_MAX_COLOR_ATTACHMENTS` (terakan_vk_state.h includes this file) is not more. */
+#define TERAKAN_VK_COMMAND_BUFFER_MAX_COLOR_RESOLVES MESA_VK_MAX_COLOR_ATTACHMENTS
+
 struct terakan_vk_command_buffer {
    struct vk_command_buffer vk;
 
@@ -51,6 +57,18 @@ struct terakan_vk_command_buffer {
    struct vk_sample_locations_state dynamic_sample_locations_;
 
    BITSET_DECLARE(graphics_state_is_dynamic, MESA_VK_DYNAMIC_GRAPHICS_STATE_ENUM_MAX);
+
+   /* What `vkCmdEndRendering` resolves: the multisampled color attachments of the render pass
+    * instance that have a resolve attachment, as `vkCmdBeginRendering` was given them.
+    */
+   struct {
+      struct terakan_vk_image_view const * src_views[TERAKAN_VK_COMMAND_BUFFER_MAX_COLOR_RESOLVES];
+      struct terakan_vk_image_view const * dst_views[TERAKAN_VK_COMMAND_BUFFER_MAX_COLOR_RESOLVES];
+      uint32_t attachments;
+      uint32_t sample_zero_attachments;
+      VkRect2D area;
+      uint32_t layer_count;
+   } color_resolve_;
 
    struct terakan_command_buffer core;
 };

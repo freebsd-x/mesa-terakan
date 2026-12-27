@@ -44,6 +44,7 @@ libterakan_files = files(
   'meta/terakan_meta_copy_buffer_image.c',
   'meta/terakan_meta_copy_expand_3x.c',
   'meta/terakan_meta_copy_image.c',
+  'meta/terakan_meta_resolve.c',
   'meta/terakan_meta_dummy.c',
   'meta/terakan_meta_impl.h',
   'meta/terakan_meta_query_accum.c',
