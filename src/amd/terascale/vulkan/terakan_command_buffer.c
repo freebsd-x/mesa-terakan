@@ -716,6 +716,21 @@ terakan_gfx_command_writer_update_compute_context_and_emit_hw_config(
          terakan_hw_config_compute_emit_constant(command_writer);
 
          terakan_hw_config_sqk_compute_state_cleared(&command_writer->hw_config_sqk);
+
+         /* Loops in shaders end by their own break, but the hardware also ends them once they've run
+          * as often as the loop constant says, and without one that's not even once. Start at 0, step
+          * by 1, up to the most there can be. Each of the 6 stages has 32 loop constants, those of
+          * LS, which is also CS, being the last.
+          */
+         packet = terakan_gfx_command_writer_emit(
+            command_writer, TERAKAN_GFX_COMMAND_WRITER_EMIT_CONTENTS_CONFIG, 2 + 1);
+         if (unlikely(packet == NULL)) {
+            return;
+         }
+         *packet++ = PKT3(PKT3_SET_LOOP_CONST, 1, 0) | TERAKAN_PACKET3_COMPUTE;
+         *packet++ = 32 * 5;
+         *packet++ = 0x01000FFF;
+         terakan_gfx_command_writer_emit_done(command_writer, packet);
       }
 
       if (physical_device->submission_info_gfx.graphics_compute_context_tracking_shared &&
