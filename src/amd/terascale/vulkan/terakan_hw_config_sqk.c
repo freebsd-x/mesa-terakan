@@ -645,6 +645,25 @@ terakan_hw_config_sqk_begin_emitting_first_draw_dispatch_in_indirect_buffer(
          terakan_gfx_command_writer_emit_done(command_writer, packet);
       }
    }
+
+   /* The first loop constant of each drawing stage (pixel, vertex, geometry, hull, domain; 32
+    * constants a stage). The shader compiler's loops (`LOOP_START_DX10`) count for themselves and
+    * leave by a break, but the hardware still ends a loop by this register: with 0 in it, as after
+    * the kernel's start, a loop's body never runs. As r600 (`evergreen_init_atom_start_cs`): from
+    * 0, by 1, at most 4095 more times. The compute stage's (160) is set where the compute context
+    * begins.
+    */
+   for (uint32_t stage_index = 0; stage_index < 5; ++stage_index) {
+      uint32_t * packet = terakan_gfx_command_writer_emit(
+         command_writer, TERAKAN_GFX_COMMAND_WRITER_EMIT_CONTENTS_CONFIG, 2 + 1);
+      if (unlikely(packet == NULL)) {
+         break;
+      }
+      *packet++ = PKT3(PKT3_SET_LOOP_CONST, 1, 0);
+      *packet++ = stage_index * 32;
+      *packet++ = 0x01000FFF;
+      terakan_gfx_command_writer_emit_done(command_writer, packet);
+   }
 }
 
 void
