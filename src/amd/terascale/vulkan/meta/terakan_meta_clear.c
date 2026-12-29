@@ -512,6 +512,166 @@ terakan_vk_CmdClearColorImage(VkCommandBuffer const commandBuffer, VkImage const
 }
 
 VKAPI_ATTR void VKAPI_CALL
+terakan_vk_CmdClearDepthStencilImage(VkCommandBuffer const commandBuffer, VkImage const imageHandle,
+                                     UNUSED VkImageLayout const imageLayout,
+                                     VkClearDepthStencilValue const * const pDepthStencil,
+                                     uint32_t const rangeCount,
+                                     VkImageSubresourceRange const * const pRanges)
+{
+   struct terakan_vk_image const * const image = terakan_vk_image_from_handle(imageHandle);
+
+   /* Cleared by drawing into the image as the depth / stencil buffer, like
+    * `terakan_vk_CmdClearAttachments` does, but for every mip level and layer of each range, and
+    * outside a render pass instance.
+    *
+    * TODO: Images that have a depth / stencil format, but can't be used as a depth / stencil
+    * attachment (DB has requirements for images beyond those of TC and CB), are not cleared.
+    */
+   if (unlikely(!(image->vk.usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT))) {
+      return;
+   }
+
+   struct terakan_gfx_command_writer * const command_writer =
+      terakan_vk_command_buffer_from_handle(commandBuffer)->core.command_writer.gfx;
+
+   int const depth_surface_index =
+      terakan_vk_image_aspect_surface_index(image->vk.aspects, VK_IMAGE_ASPECT_DEPTH_BIT);
+   int const stencil_surface_index =
+      terakan_vk_image_aspect_surface_index(image->vk.aspects, VK_IMAGE_ASPECT_STENCIL_BIT);
+   struct terakan_image_surface const * const depth_surface =
+      (image->vk.aspects & VK_IMAGE_ASPECT_DEPTH_BIT) && depth_surface_index >= 0
+         ? &image->surface_set.aspects[depth_surface_index]
+         : NULL;
+   struct terakan_image_surface const * const stencil_surface =
+      (image->vk.aspects & VK_IMAGE_ASPECT_STENCIL_BIT) && stencil_surface_index >= 0
+         ? &image->surface_set.aspects[stencil_surface_index]
+         : NULL;
+
+   struct terakan_image_descriptor_create_info image_descriptor_create_info = {
+      .surface = depth_surface,
+      .view_format = depth_surface != NULL ? depth_surface->format : (struct terascale_format_info){},
+      .subresource_range = {.max_level_count = 1},
+   };
+   terakan_vk_image_descriptor_create_info_set_image(&image_descriptor_create_info, image);
+
+   float depth_clear_value = pDepthStencil->depth;
+   if (depth_surface == NULL ||
+       depth_surface->format.format != TERASCALE_FORMAT_DEPTH_R89XX_32_FLOAT ||
+       !terakan_gfx_command_writer_device(command_writer)
+           ->vk.enabled_extensions.EXT_depth_range_unrestricted) {
+      depth_clear_value = fmaxf(depth_clear_value, 0.0f);
+      depth_clear_value = MIN2(depth_clear_value, 1.0f);
+   }
+
+   /* Prior to R9xx, the rasterization sample count is also the sample count, and thus the memory
+    * layout, of the depth / stencil buffer: with 1 sample, only a part of a multisampled image is
+    * cleared.
+    */
+   struct terakan_meta_config_draw_begin_options const meta_begin_options = {
+      .vgt_primitive_type = V_008958_DI_PT_RECTLIST,
+      .cb_and_db_shader_control_mode = TERAKAN_META_CONFIG_DRAW_BEGIN_CB_MODE_DISABLE,
+      .rasterization =
+         {
+            .enable = true,
+            .db_explicit = true,
+            .msaa_num_samples_log2 = image->extent.samples_log2,
+            .msaa_num_anchor_samples_log2 = image->extent.samples_log2,
+         },
+   };
+   terakan_meta_config_draw_begin(command_writer, &meta_begin_options);
+   terakan_meta_config_draw_set_sq_pgm_vs(command_writer, TERAKAN_META_SHADER_CLEAR_DEPTH_VS);
+   terakan_meta_config_draw_set_sq_pgm_ps(command_writer, TERAKAN_META_SHADER_DUMMY_OPAQUE_PS);
+
+   float const depth_clear_constants[TERAKAN_META_CLEAR_DEPTH_CONSTS_COUNT] = {
+      [TERAKAN_META_CLEAR_DEPTH_CONST_CLEAR_VALUE] = depth_clear_value,
+   };
+   struct terakan_bo const * depth_clear_constants_bo;
+   uint32_t depth_clear_constants_va_lines;
+   void * const depth_clear_constants_mapping = terakan_push_buffer_allocate_kcache(
+      command_writer->base.command_buffer, sizeof(depth_clear_constants), &depth_clear_constants_bo,
+      &depth_clear_constants_va_lines);
+   if (unlikely(depth_clear_constants_mapping == NULL)) {
+      return;
+   }
+   memcpy(depth_clear_constants_mapping, depth_clear_constants, sizeof(depth_clear_constants));
+   terakan_meta_config_draw_set_kcache_push_constant_buffer_vs(
+      command_writer, DIV_ROUND_UP(sizeof(depth_clear_constants), TERAKAN_KCACHE_HW_LINE_BYTES),
+      depth_clear_constants_bo, depth_clear_constants_va_lines);
+
+   for (uint32_t range_index = 0; range_index < rangeCount; ++range_index) {
+      VkImageSubresourceRange const * const range = &pRanges[range_index];
+
+      /* What of the range the image has. */
+      VkImageAspectFlags range_aspects = range->aspectMask;
+      if (depth_surface == NULL) {
+         range_aspects &= ~VK_IMAGE_ASPECT_DEPTH_BIT;
+      }
+      if (stencil_surface == NULL) {
+         range_aspects &= ~VK_IMAGE_ASPECT_STENCIL_BIT;
+      }
+      if (!(range_aspects & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT))) {
+         continue;
+      }
+
+      uint32_t db_depth_control = 0;
+      if (range_aspects & VK_IMAGE_ASPECT_DEPTH_BIT) {
+         db_depth_control |= S_028800_Z_ENABLE(true) | S_028800_Z_WRITE_ENABLE(true) |
+                             S_028800_ZFUNC(V_028800_STENCILFUNC_ALWAYS);
+      }
+      if (range_aspects & VK_IMAGE_ASPECT_STENCIL_BIT) {
+         terakan_meta_config_draw_set_db_stencilrefmask(
+            command_writer, false,
+            S_028430_STENCILREF(pDepthStencil->stencil) | S_028430_STENCILWRITEMASK(0xFF));
+         db_depth_control |= S_028800_STENCIL_ENABLE(1) |
+                             S_028800_STENCILFUNC(V_028800_STENCILFUNC_ALWAYS) |
+                             S_028800_STENCILFAIL(V_028800_STENCIL_REPLACE) |
+                             S_028800_STENCILZPASS(V_028800_STENCIL_REPLACE) |
+                             S_028800_STENCILZFAIL(V_028800_STENCIL_REPLACE);
+      }
+      terakan_meta_config_draw_set_db_depth_control(command_writer, db_depth_control);
+
+      struct terakan_image_descriptor_subresource_range range_subresource_range =
+         terakan_vk_image_descriptor_subresource_range(range->baseMipLevel, range->levelCount,
+                                                       image->extent.is_3d ? 0u : range->baseArrayLayer,
+                                                       image->extent.is_3d ? 1u : range->layerCount);
+      if (unlikely(!terakan_image_descriptor_subresource_range_sanitize(
+             image->extent, &range_subresource_range, false))) {
+         continue;
+      }
+
+      for (uint8_t level_base_relative_index = 0;
+           level_base_relative_index < range_subresource_range.max_level_count;
+           ++level_base_relative_index) {
+         uint8_t const level = range_subresource_range.base_mip_level + level_base_relative_index;
+         image_descriptor_create_info.subresource_range.base_mip_level = level;
+         image_descriptor_create_info.subresource_range.base_z_or_array_layer =
+            range_subresource_range.base_z_or_array_layer;
+         image_descriptor_create_info.subresource_range.max_depth_or_layer_count =
+            range_subresource_range.max_depth_or_layer_count;
+
+         /* (More layers than one descriptor reaches are not cleared: such images are not
+          * expected to be usable as depth / stencil attachments, see
+          * `terakan_image_create_depth_stencil_descriptor`.)
+          */
+         struct terakan_depth_stencil_descriptor depth_stencil_descriptor;
+         if (unlikely(!terakan_image_create_depth_stencil_descriptor(
+                &image_descriptor_create_info, stencil_surface, &depth_stencil_descriptor))) {
+            continue;
+         }
+         terakan_meta_config_draw_set_db_depth_stencil_buffer(command_writer, image->bo,
+                                                              &depth_stencil_descriptor);
+         terakan_meta_draw_rect(
+            command_writer,
+            (struct terakan_screen_rect){
+               .bounds = {[1] = {(uint16_t)u_minify(image->extent.width, level),
+                                 (uint16_t)u_minify(image->extent.height, level)}}},
+            G_028008_SLICE_MAX(depth_stencil_descriptor.view) -
+               G_028008_SLICE_START(depth_stencil_descriptor.view) + 1u);
+      }
+   }
+}
+
+VKAPI_ATTR void VKAPI_CALL
 terakan_vk_CmdClearAttachments(VkCommandBuffer const commandBuffer, uint32_t const attachmentCount,
                                VkClearAttachment const * const pAttachments,
                                uint32_t const rectCount, VkClearRect const * const pRects)
