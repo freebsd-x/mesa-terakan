@@ -1,0 +1,25 @@
+#version 450
+layout(local_size_x = 4) in;
+layout(set = 0, binding = 0) buffer Out { uint v[]; } out_;
+layout(set = 0, binding = 1, rgba32ui) uniform coherent uimage2D image;
+layout(set = 0, binding = 2, rgba32ui) uniform coherent uimageBuffer texels;
+layout(set = 0, binding = 3, r32ui) uniform coherent uimage2D counter;
+// 16 words each: its own texel of the image, its neighbour's, its own and its neighbour's of the
+// texel buffer. After those of all four: the counts given, then the count read.
+void put(uint at, uvec4 t) { out_.v[at] = t.x; out_.v[at + 1u] = t.y; out_.v[at + 2u] = t.z; out_.v[at + 3u] = t.w; }
+void main() {
+   int i = int(gl_LocalInvocationIndex);
+   uint at = 16u * uint(i);
+   imageStore(image, ivec2(i, 1), uvec4(100, 200, 300, 400) + uint(i));
+   imageStore(texels, i, uvec4(500, 600, 700, 800) + uint(i));
+   uvec4 own_image = imageLoad(image, ivec2(i, 1));
+   uvec4 own_texel = imageLoad(texels, i);
+   uint given = imageAtomicAdd(counter, ivec2(2, 1), 1u);
+   memoryBarrier(); barrier();
+   put(at, own_image);
+   put(at + 4u, imageLoad(image, ivec2(i ^ 1, 1)));
+   put(at + 8u, own_texel);
+   put(at + 12u, imageLoad(texels, i ^ 1));
+   out_.v[64 + i] = given;
+   out_.v[68 + i] = imageLoad(counter, ivec2(2, 1)).x;
+}
