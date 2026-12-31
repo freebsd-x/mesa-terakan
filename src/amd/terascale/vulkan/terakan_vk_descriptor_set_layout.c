@@ -509,3 +509,33 @@ too_many_descriptors:
       "The application creates a descriptor set layout that is too large to fit into the hardware "
       "binding register spaces");
 }
+
+/* Whether a layout can be made is found by making it: the limits are those of the hardware's
+ * binding registers for each stage, which `terakan_vk_CreateDescriptorSetLayout` works out.
+ */
+VKAPI_ATTR void VKAPI_CALL
+terakan_vk_GetDescriptorSetLayoutSupport(VkDevice const deviceHandle,
+                                         VkDescriptorSetLayoutCreateInfo const * const pCreateInfo,
+                                         VkDescriptorSetLayoutSupport * const pSupport)
+{
+   struct terakan_device * const device = terakan_device_from_handle(deviceHandle);
+
+   VkDescriptorSetLayout layout_handle = VK_NULL_HANDLE;
+   VkResult const result =
+      terakan_vk_CreateDescriptorSetLayout(deviceHandle, pCreateInfo, NULL, &layout_handle);
+   if (result == VK_SUCCESS && layout_handle != VK_NULL_HANDLE) {
+      vk_descriptor_set_layout_unref(&device->vk,
+                                     vk_descriptor_set_layout_from_handle(layout_handle));
+   }
+   pSupport->supported = result == VK_SUCCESS ? VK_TRUE : VK_FALSE;
+
+   for (VkBaseOutStructure * support_ext = (VkBaseOutStructure *)pSupport->pNext;
+        support_ext != NULL; support_ext = support_ext->pNext) {
+      if (support_ext->sType ==
+          VK_STRUCTURE_TYPE_DESCRIPTOR_SET_VARIABLE_DESCRIPTOR_COUNT_LAYOUT_SUPPORT) {
+         /* No bindings of a variable descriptor count. */
+         ((VkDescriptorSetVariableDescriptorCountLayoutSupport *)support_ext)
+            ->maxVariableDescriptorCount = 0;
+      }
+   }
+}

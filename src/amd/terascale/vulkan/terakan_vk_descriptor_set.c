@@ -35,7 +35,9 @@
 #include "util/compiler.h"
 #include "util/macros.h"
 #include "util/u_endian.h"
+#include "util/stack_array.h"
 #include "vk_alloc.h"
+#include "vk_descriptor_update_template.h"
 #include "vk_log.h"
 
 #include <assert.h>
@@ -513,6 +515,81 @@ terakan_vk_UpdateDescriptorSets(VkDevice const device, uint32_t const descriptor
             src_next_samplers += samplers_to_update_for_binding;
             samplers_to_update_remaining -= samplers_to_update_for_binding;
          }
+      }
+   }
+}
+
+/* The template says where in the application's data each binding's descriptors are; they are
+ * written as `vkUpdateDescriptorSets` writes them (and so go on into the next bindings the same
+ * way when an entry has more descriptors than its binding).
+ */
+VKAPI_ATTR void VKAPI_CALL
+terakan_vk_UpdateDescriptorSetWithTemplate(
+   VkDevice const device, VkDescriptorSet const descriptorSet,
+   VkDescriptorUpdateTemplate const descriptorUpdateTemplate, void const * const pData)
+{
+   struct vk_descriptor_update_template const * const update_template =
+      vk_descriptor_update_template_from_handle(descriptorUpdateTemplate);
+   if (unlikely(update_template == NULL || pData == NULL)) {
+      return;
+   }
+
+   for (uint32_t entry_index = 0; entry_index < update_template->entry_count; ++entry_index) {
+      struct vk_descriptor_template_entry const * const entry =
+         &update_template->entries[entry_index];
+      if (entry->array_count == 0) {
+         continue;
+      }
+      char const * const entry_data = (char const *)pData + entry->offset;
+
+      VkWriteDescriptorSet write = {
+         .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+         .dstSet = descriptorSet,
+         .dstBinding = entry->binding,
+         .dstArrayElement = entry->array_element,
+         .descriptorCount = entry->array_count,
+         .descriptorType = entry->type,
+      };
+
+      switch (entry->type) {
+      case VK_DESCRIPTOR_TYPE_SAMPLER:
+      case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:
+      case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
+      case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:
+      case VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT: {
+         STACK_ARRAY(VkDescriptorImageInfo, infos, entry->array_count);
+         for (uint32_t i = 0; i < entry->array_count; ++i) {
+            memcpy(&infos[i], entry_data + entry->stride * i, sizeof(infos[i]));
+         }
+         write.pImageInfo = infos;
+         terakan_vk_UpdateDescriptorSets(device, 1, &write, 0, NULL);
+         STACK_ARRAY_FINISH(infos);
+      } break;
+      case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
+      case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
+      case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC:
+      case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC: {
+         STACK_ARRAY(VkDescriptorBufferInfo, infos, entry->array_count);
+         for (uint32_t i = 0; i < entry->array_count; ++i) {
+            memcpy(&infos[i], entry_data + entry->stride * i, sizeof(infos[i]));
+         }
+         write.pBufferInfo = infos;
+         terakan_vk_UpdateDescriptorSets(device, 1, &write, 0, NULL);
+         STACK_ARRAY_FINISH(infos);
+      } break;
+      case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER:
+      case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER: {
+         STACK_ARRAY(VkBufferView, views, entry->array_count);
+         for (uint32_t i = 0; i < entry->array_count; ++i) {
+            memcpy(&views[i], entry_data + entry->stride * i, sizeof(views[i]));
+         }
+         write.pTexelBufferView = views;
+         terakan_vk_UpdateDescriptorSets(device, 1, &write, 0, NULL);
+         STACK_ARRAY_FINISH(views);
+      } break;
+      default:
+         /* No other descriptor types are offered. */
+         break;
       }
    }
 }

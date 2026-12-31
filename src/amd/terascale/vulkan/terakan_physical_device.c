@@ -731,9 +731,18 @@ terakan_physical_device_get_capabilities(
    /* VK_KHR_bind_memory2 (#158, Vulkan 1.1). */
    extensions_out->KHR_bind_memory2 = true;
 
-   /* TODO(Triang3l) VK_KHR_maintenance3 (#169, Vulkan 1.1) when vkGetDescriptorSetLayoutSupport
-    * is implemented.
+   /* VK_KHR_descriptor_update_template (#86, Vulkan 1.1), for descriptor sets (there are no push
+    * descriptors).
     */
+   extensions_out->KHR_descriptor_update_template = true;
+
+   /* VK_KHR_maintenance3 (#169, Vulkan 1.1). Both limits are the least that may be given: what a
+    * set can really hold depends on the stages and the descriptor types (the hardware's binding
+    * registers), which is what vkGetDescriptorSetLayoutSupport answers.
+    */
+   extensions_out->KHR_maintenance3 = true;
+   properties_out->maxPerSetDescriptors = 1024;
+   properties_out->maxMemoryAllocationSize = (VkDeviceSize)1 << 30;
 
    /* VK_KHR_timeline_semaphore (#208, Vulkan 1.2). */
    extensions_out->KHR_timeline_semaphore = true;
