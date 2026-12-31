@@ -212,6 +212,7 @@ DCEVisitor::visit(Block *block)
       if (!(*n)->keep()) {
          (*n)->accept(*this);
          if ((*n)->is_dead()) {
+            (*n)->hand_over_required_instr();
             block->erase(n);
          }
       }

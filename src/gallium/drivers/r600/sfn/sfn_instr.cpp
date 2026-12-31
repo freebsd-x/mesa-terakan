@@ -170,6 +170,20 @@ Instr::add_required_instr(Instr *instr)
 }
 
 void
+Instr::hand_over_required_instr()
+{
+   for (auto dependend : m_dependend_instr) {
+      dependend->m_required_instr.remove(this);
+      for (auto required : m_required_instr)
+         dependend->add_required_instr(required);
+   }
+   for (auto required : m_required_instr)
+      required->m_dependend_instr.remove(this);
+   m_dependend_instr.clear();
+   m_required_instr.clear();
+}
+
+void
 Instr::replace_required_instr(Instr *old_instr, Instr *new_instr)
 {
 

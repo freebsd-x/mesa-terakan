@@ -106,6 +106,10 @@ public:
 
    void add_required_instr(Instr *instr);
    void replace_required_instr(Instr *old_instr, Instr *new_instr);
+   /* To be called when removing the instruction: what requires it will never see it scheduled, so
+    * let that require what this one does instead, keeping the order.
+    */
+   void hand_over_required_instr();
 
    bool ready() const;
 
