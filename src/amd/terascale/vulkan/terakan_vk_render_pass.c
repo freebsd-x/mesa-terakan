@@ -270,13 +270,13 @@ terakan_vk_CmdBeginRendering(VkCommandBuffer const commandBuffer,
    }
 
    /* What `vkCmdEndRendering` is to resolve (not when this instance is only suspended there).
-    * TODO: With views, only the layers of the views of the mask (all up to the last view's are
-    * resolved now).
+    * With views, the layer of each view of the mask.
     */
    vk_command_buffer->color_resolve_.attachments = 0;
    vk_command_buffer->color_resolve_.sample_zero_attachments = 0;
    vk_command_buffer->color_resolve_.area = pRenderingInfo->renderArea;
    vk_command_buffer->color_resolve_.layer_count = layer_count_minus_1 + 1;
+   vk_command_buffer->color_resolve_.view_mask = view_mask;
    if (!(pRenderingInfo->flags & VK_RENDERING_SUSPENDING_BIT)) {
       u_foreach_bit (color_attachment_index, color_attachments_bound) {
          VkRenderingAttachmentInfo const * const color_attachment =
@@ -344,13 +344,25 @@ terakan_vk_CmdEndRendering(UNUSED VkCommandBuffer const commandBuffer)
     */
    uint32_t const color_resolve_attachments = vk_command_buffer->color_resolve_.attachments;
    vk_command_buffer->color_resolve_.attachments = 0;
+   uint32_t const resolve_view_mask = vk_command_buffer->color_resolve_.view_mask;
    u_foreach_bit (color_attachment_index, color_resolve_attachments) {
-      terakan_meta_resolve_color_attachment(
-         vk_command_buffer->core.command_writer.gfx,
-         vk_command_buffer->color_resolve_.src_views[color_attachment_index],
-         vk_command_buffer->color_resolve_.dst_views[color_attachment_index],
-         vk_command_buffer->color_resolve_.area, vk_command_buffer->color_resolve_.layer_count,
-         (vk_command_buffer->color_resolve_.sample_zero_attachments &
-          BITFIELD_BIT(color_attachment_index)) != 0);
+      bool const sample_zero = (vk_command_buffer->color_resolve_.sample_zero_attachments &
+                                BITFIELD_BIT(color_attachment_index)) != 0;
+      if (resolve_view_mask != 0) {
+         u_foreach_bit (view, resolve_view_mask) {
+            terakan_meta_resolve_color_attachment(
+               vk_command_buffer->core.command_writer.gfx,
+               vk_command_buffer->color_resolve_.src_views[color_attachment_index],
+               vk_command_buffer->color_resolve_.dst_views[color_attachment_index],
+               vk_command_buffer->color_resolve_.area, view, 1, sample_zero);
+         }
+      } else {
+         terakan_meta_resolve_color_attachment(
+            vk_command_buffer->core.command_writer.gfx,
+            vk_command_buffer->color_resolve_.src_views[color_attachment_index],
+            vk_command_buffer->color_resolve_.dst_views[color_attachment_index],
+            vk_command_buffer->color_resolve_.area, 0,
+            vk_command_buffer->color_resolve_.layer_count, sample_zero);
+      }
    }
 }

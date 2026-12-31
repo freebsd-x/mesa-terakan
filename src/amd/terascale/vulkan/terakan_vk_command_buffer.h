@@ -69,6 +69,8 @@ struct terakan_vk_command_buffer {
       uint32_t sample_zero_attachments;
       VkRect2D area;
       uint32_t layer_count;
+      /* Not 0: the layers to resolve are those of these views, not the first `layer_count`. */
+      uint32_t view_mask;
    } color_resolve_;
 
    /* Multiview: the render pass instance's views (0 if it has none), and its attachments as

@@ -282,8 +282,8 @@ void
 terakan_meta_resolve_color_attachment(struct terakan_gfx_command_writer * const command_writer,
                                       struct terakan_vk_image_view const * const src_view,
                                       struct terakan_vk_image_view const * const dst_view,
-                                      VkRect2D const area, uint32_t layer_count,
-                                      bool const sample_zero)
+                                      VkRect2D const area, uint32_t const first_layer,
+                                      uint32_t layer_count, bool const sample_zero)
 {
    enum terakan_meta_shader_index ps_index;
    switch (src_view->vk.image->samples) {
@@ -309,17 +309,32 @@ terakan_meta_resolve_color_attachment(struct terakan_gfx_command_writer * const 
       return;
    }
 
-   /* The layers both views have, from the first one of each. */
+   /* The layers both views have, from `first_layer` of each (not 0 where one view of a multiview
+    * render pass instance is resolved).
+    */
    struct terakan_color_descriptor dst_color = dst_view->color;
-   layer_count = MIN2(layer_count, G_028C6C_SLICE_MAX(dst_color.view) -
-                                      G_028C6C_SLICE_START(dst_color.view) + 1u);
-   layer_count = MIN2(layer_count, src_view->vk.layer_count);
+   uint32_t const dst_layers =
+      G_028C6C_SLICE_MAX(dst_color.view) - G_028C6C_SLICE_START(dst_color.view) + 1u;
+   uint32_t const src_layers = G_030014_LAST_ARRAY(src_view->srv.srv[5]) -
+                               G_030014_BASE_ARRAY(src_view->srv.srv[5]) + 1u;
+   if (first_layer >= dst_layers || first_layer >= src_view->vk.layer_count ||
+       first_layer >= src_layers) {
+      return;
+   }
+   layer_count = MIN2(layer_count, dst_layers - first_layer);
+   layer_count = MIN2(layer_count, src_view->vk.layer_count - first_layer);
    if (layer_count == 0) {
       return;
    }
-   dst_color.view = (dst_color.view & C_028C6C_SLICE_MAX) |
-                    S_028C6C_SLICE_MAX(G_028C6C_SLICE_START(dst_color.view) + layer_count - 1u);
+   uint32_t const dst_first_slice = G_028C6C_SLICE_START(dst_color.view) + first_layer;
+   dst_color.view = (dst_color.view & C_028C6C_SLICE_START & C_028C6C_SLICE_MAX) |
+                    S_028C6C_SLICE_START(dst_first_slice) |
+                    S_028C6C_SLICE_MAX(dst_first_slice + layer_count - 1u);
    dst_color.info &= C_028C70_RAT;
+   struct terakan_srv_descriptor src_srv = src_view->srv;
+   src_srv.srv[5] =
+      (src_srv.srv[5] & C_030014_BASE_ARRAY) |
+      S_030014_BASE_ARRAY(G_030014_BASE_ARRAY(src_srv.srv[5]) + first_layer);
 
    /* What was drawn to the multisampled attachment has to be in memory, and not in the texture
     * cache as it was before, when it's fetched.
@@ -347,7 +362,7 @@ terakan_meta_resolve_color_attachment(struct terakan_gfx_command_writer * const 
 
    terakan_hw_config_sqk_set_srv_fs(&command_writer->hw_config_sqk,
                                     TERAKAN_SRV_RANGE_IMMEDIATE_CONSTANTS_OR_META_PRIMARY,
-                                    src_view->bo, &src_view->srv);
+                                    src_view->bo, &src_srv);
 
    terakan_meta_draw_rect(command_writer,
                           terakan_vk_rect_to_screen_rect(

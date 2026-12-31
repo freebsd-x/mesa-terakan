@@ -165,7 +165,8 @@ struct terakan_vk_image_view;
 void terakan_meta_resolve_color_attachment(struct terakan_gfx_command_writer * command_writer,
                                            struct terakan_vk_image_view const * src_view,
                                            struct terakan_vk_image_view const * dst_view,
-                                           VkRect2D area, uint32_t layer_count, bool sample_zero);
+                                           VkRect2D area, uint32_t first_layer,
+                                           uint32_t layer_count, bool sample_zero);
 
 void terakan_meta_query_copy_init_offsets(VkQueryPipelineStatisticFlags flags,
                                           int8_t * offsets_32_bit_out, int8_t * offsets_64_bit_out);

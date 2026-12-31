@@ -1,7 +1,9 @@
 /* Tries multiview on the card: a picture of 4x1 with three layers, all white at first; then a
  * render pass with views 0 and 2, cleared blue, in which one draw (first instance 1) fills the
  * column "view + instance" with the view in red, and vkCmdClearAttachments makes column 0 red.
- * Layer 1 is not a view and must stay white.
+ * Layer 1 is not a view and must stay white. An occlusion query around the draw takes two queries
+ * (one for each view): both must become available. With MSAA=1 the pass draws to a picture of four
+ * samples a pixel that is resolved into the one read back, view by view.
  *   glslangValidator -V --vn vert_code -o views_vert.h views.vert   (and frag)
  *   cc -o views views.c -I/usr/local/include -L/usr/local/lib -lvulkan
  */
@@ -37,7 +39,8 @@ int main(void)
    if ((found != VK_SUCCESS && found != VK_INCOMPLETE) || n == 0) { printf("FAIL  no device\n"); return 2; }
    VkPhysicalDeviceProperties props;
    vkGetPhysicalDeviceProperties(physical, &props);
-   printf("device: %s\n", props.deviceName);
+   int const msaa = getenv("MSAA") != NULL;
+   printf("device: %s%s\n", props.deviceName, msaa ? " (four samples, resolved)" : "");
    /* (TRY_ON_CPU=1: the try itself, checked against a software driver.) */
    if (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU && getenv("TRY_ON_CPU") == NULL) { printf("FAIL  that is not the card\n"); return 2; }
    float const priority = 1.0f;
@@ -69,6 +72,23 @@ int main(void)
    VkImageSubresourceRange const whole = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, LAYERS};
    VkImageViewCreateInfo const vci = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = image, .viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY, .format = format, .subresourceRange = whole};
    VkImageView view;
+   VkImageView ms_view = VK_NULL_HANDLE;
+   if (msaa) {
+      VkImageCreateInfo msi = imi;
+      msi.samples = VK_SAMPLE_COUNT_4_BIT;
+      msi.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+      VkImage ms_image;
+      MUST(vkCreateImage(device, &msi, NULL, &ms_image));
+      vkGetImageMemoryRequirements(device, ms_image, &req);
+      mai.allocationSize = req.size;
+      mai.memoryTypeIndex = memory_type(physical, req.memoryTypeBits, 0);
+      VkDeviceMemory ms_memory;
+      MUST(vkAllocateMemory(device, &mai, NULL, &ms_memory));
+      MUST(vkBindImageMemory(device, ms_image, ms_memory, 0));
+      VkImageViewCreateInfo mvc = vci;
+      mvc.image = ms_image;
+      MUST(vkCreateImageView(device, &mvc, NULL, &ms_view));
+   }
    MUST(vkCreateImageView(device, &vci, NULL, &view));
 
    VkBufferCreateInfo const bci = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = W * 4 * LAYERS, .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT};
@@ -96,14 +116,30 @@ int main(void)
    /* Views 0 and 2. */
    uint32_t const view_mask = 0x5;
    VkRenderPassMultiviewCreateInfo const mvi = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_MULTIVIEW_CREATE_INFO, .subpassCount = 1, .pViewMasks = &view_mask, .correlationMaskCount = 1, .pCorrelationMasks = &view_mask};
-   VkAttachmentDescription views_attachment = attachment;
-   views_attachment.initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-   VkRenderPassCreateInfo const rpi = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO, .pNext = &mvi, .attachmentCount = 1, .pAttachments = &views_attachment, .subpassCount = 1, .pSubpasses = &subpass};
+   VkAttachmentDescription views_attachments[2] = {attachment, attachment};
+   VkAttachmentReference const resolve_ref = {1, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+   VkSubpassDescription views_subpass = subpass;
+   if (msaa) {
+      /* 0: what is drawn to; 1: the picture read back, which it is resolved into. */
+      views_attachments[0].samples = VK_SAMPLE_COUNT_4_BIT;
+      views_attachments[0].storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+      views_attachments[0].finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+      views_attachments[1].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+      views_attachments[1].initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+      views_subpass.pResolveAttachments = &resolve_ref;
+   } else {
+      views_attachments[0].initialLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+   }
+   VkRenderPassCreateInfo const rpi = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO, .pNext = &mvi, .attachmentCount = msaa ? 2 : 1, .pAttachments = views_attachments, .subpassCount = 1, .pSubpasses = &views_subpass};
    VkRenderPass pass;
    MUST(vkCreateRenderPass(device, &rpi, NULL, &pass));
-   VkFramebufferCreateInfo const fbi = {.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .renderPass = pass, .attachmentCount = 1, .pAttachments = &view, .width = W, .height = 1, .layers = 1};
+   VkImageView const framebuffer_views[2] = {msaa ? ms_view : view, view};
+   VkFramebufferCreateInfo const fbi = {.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .renderPass = pass, .attachmentCount = msaa ? 2 : 1, .pAttachments = framebuffer_views, .width = W, .height = 1, .layers = 1};
    VkFramebuffer framebuffer;
    MUST(vkCreateFramebuffer(device, &fbi, NULL, &framebuffer));
+   VkQueryPoolCreateInfo const qpi = {.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, .queryType = VK_QUERY_TYPE_OCCLUSION, .queryCount = 2};
+   VkQueryPool queries;
+   MUST(vkCreateQueryPool(device, &qpi, NULL, &queries));
 
    VkShaderModuleCreateInfo smi = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = sizeof(vert_code), .pCode = vert_code};
    VkShaderModule vert, frag;
@@ -123,7 +159,7 @@ int main(void)
    VkRect2D const scissor = {{0, 0}, {W, 1}};
    VkPipelineViewportStateCreateInfo const vp = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, .viewportCount = 1, .pViewports = &viewport, .scissorCount = 1, .pScissors = &scissor};
    VkPipelineRasterizationStateCreateInfo const rs = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO, .polygonMode = VK_POLYGON_MODE_FILL, .cullMode = VK_CULL_MODE_NONE, .lineWidth = 1.0f};
-   VkPipelineMultisampleStateCreateInfo const ms = {.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO, .rasterizationSamples = VK_SAMPLE_COUNT_1_BIT};
+   VkPipelineMultisampleStateCreateInfo const ms = {.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO, .rasterizationSamples = msaa ? VK_SAMPLE_COUNT_4_BIT : VK_SAMPLE_COUNT_1_BIT};
    VkPipelineColorBlendAttachmentState const blend = {.colorWriteMask = 0xf};
    VkPipelineColorBlendStateCreateInfo const cbs = {.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, .attachmentCount = 1, .pAttachments = &blend};
    VkGraphicsPipelineCreateInfo const gpi = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .stageCount = 2, .pStages = stages, .pVertexInputState = &vi, .pInputAssemblyState = &ia, .pViewportState = &vp, .pRasterizationState = &rs, .pMultisampleState = &ms, .pColorBlendState = &cbs, .layout = layout, .renderPass = pass};
@@ -138,15 +174,18 @@ int main(void)
    MUST(vkAllocateCommandBuffers(device, &cai, &cb));
    VkCommandBufferBeginInfo const begin = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
    MUST(vkBeginCommandBuffer(cb, &begin));
+   vkCmdResetQueryPool(cb, queries, 0, 2);
    VkClearValue const white = {.color = {.float32 = {1, 1, 1, 1}}};
    VkRenderPassBeginInfo const wbi = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .renderPass = white_pass, .framebuffer = white_framebuffer, .renderArea = scissor, .clearValueCount = 1, .pClearValues = &white};
    vkCmdBeginRenderPass(cb, &wbi, VK_SUBPASS_CONTENTS_INLINE);
    vkCmdEndRenderPass(cb);
-   VkClearValue const clear = {.color = {.float32 = {0, 0, 1, 1}}};
-   VkRenderPassBeginInfo const rbi = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .renderPass = pass, .framebuffer = framebuffer, .renderArea = scissor, .clearValueCount = 1, .pClearValues = &clear};
+   VkClearValue const clear[2] = {{.color = {.float32 = {0, 0, 1, 1}}}, {.color = {.float32 = {0, 0, 1, 1}}}};
+   VkRenderPassBeginInfo const rbi = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .renderPass = pass, .framebuffer = framebuffer, .renderArea = scissor, .clearValueCount = msaa ? 2 : 1, .pClearValues = clear};
    vkCmdBeginRenderPass(cb, &rbi, VK_SUBPASS_CONTENTS_INLINE);
    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+   vkCmdBeginQuery(cb, queries, 0, 0);
    vkCmdDraw(cb, 6, 1, 0, 1);    /* view 0: column 1; view 2: column 3 */
+   vkCmdEndQuery(cb, queries, 0);
    VkClearAttachment const red = {.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT, .colorAttachment = 0, .clearValue = {.color = {.float32 = {1, 0, 0, 1}}}};
    VkClearRect const first_column = {.rect = {{0, 0}, {1, 1}}, .baseArrayLayer = 0, .layerCount = 1};
    vkCmdClearAttachments(cb, 1, &red, 1, &first_column);
@@ -177,6 +216,11 @@ int main(void)
          failures += !ok;
       }
    }
+   struct { uint32_t count, available; } results[2] = {{0, 0}, {0, 0}};
+   VkResult const got = vkGetQueryPoolResults(device, queries, 0, 2, sizeof(results), results, sizeof(results[0]), VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+   int const queries_ok = (got == VK_SUCCESS || got == VK_NOT_READY) && results[0].available && results[1].available && results[0].count + results[1].count != 0;
+   printf("%s  the query's two queries: %u (available: %u) and %u (available: %u); wanted both available, something counted\n", queries_ok ? "ok  " : "FAIL", results[0].count, results[0].available, results[1].count, results[1].available);
+   failures += !queries_ok;
    printf(failures ? "FAILED: %d\n" : "all passed\n", failures);
    return failures != 0;
 }

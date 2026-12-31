@@ -138,6 +138,39 @@ terakan_query_pool_vk_result_size_counters(struct terakan_query_pool const * con
    }
 }
 
+/* In a render pass instance with views, a query takes as many queries of the pool as there are
+ * views. What was counted in all the views is in the first one; the others are given a result of
+ * 0 and made available.
+ */
+static void
+terakan_query_finish_queries_of_other_views(VkCommandBuffer const commandBuffer,
+                                            struct terakan_query_pool const * const query_pool,
+                                            uint32_t const query)
+{
+   struct terakan_vk_command_buffer const * const vk_command_buffer =
+      terakan_vk_command_buffer_from_handle(commandBuffer);
+   uint32_t const view_count = util_bitcount(vk_command_buffer->multiview_.view_mask);
+   /* #MemoryIntegrity */
+   if (view_count <= 1 || query >= query_pool->vk.query_count - 1) {
+      return;
+   }
+   uint32_t const first_query = query + 1;
+   uint32_t const query_count =
+      MIN2(view_count - 1, query_pool->vk.query_count - first_query);
+   struct terakan_gfx_command_writer * const command_writer =
+      vk_command_buffer->core.command_writer.gfx;
+   terakan_cp_dma_fill(
+      command_writer, 0, query_pool->bo,
+      query_pool->bo->va + terakan_query_pool_samples_offset_bytes(query_pool, first_query),
+      TERAKAN_BO_PRIORITY_QUERY,
+      (VkDeviceSize)(sizeof(uint64_t) * query_pool->samples_size_counters) * query_count);
+   terakan_cp_dma_fill(
+      command_writer, UINT32_MAX, query_pool->bo,
+      query_pool->bo->va + terakan_query_pool_availability_offset_bytes(query_pool, first_query),
+      TERAKAN_BO_PRIORITY_QUERY, (VkDeviceSize)sizeof(uint32_t) * query_count);
+   terakan_cp_dma_sync_cp_me(command_writer);
+}
+
 VKAPI_ATTR void VKAPI_CALL
 terakan_vk_CmdResetQueryPool(VkCommandBuffer const commandBuffer, VkQueryPool const queryPool,
                              uint32_t firstQuery, uint32_t queryCount)
@@ -608,6 +641,8 @@ terakan_vk_CmdEndQueryIndexedEXT(VkCommandBuffer const commandBuffer, VkQueryPoo
     * as soon as possible.
     */
    terakan_cp_dma_sync_cp_me(command_writer);
+
+   terakan_query_finish_queries_of_other_views(commandBuffer, query_pool, query);
 }
 
 VKAPI_ATTR void VKAPI_CALL
@@ -670,6 +705,8 @@ terakan_vk_CmdWriteTimestamp2(VkCommandBuffer const commandBuffer,
     * as soon as possible.
     */
    terakan_cp_dma_sync_cp_me(command_writer);
+
+   terakan_query_finish_queries_of_other_views(commandBuffer, query_pool, query);
 }
 
 static uint64_t
