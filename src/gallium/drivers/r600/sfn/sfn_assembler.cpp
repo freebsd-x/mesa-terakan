@@ -405,8 +405,20 @@ AssemblerVisitor::visit(const FetchInstr& fetch_instr)
 
    clear_states(clear_flags | sf_alu);
 
-   if (fetch_instr.has_fetch_flag(FetchInstr::wait_ack))
-      emit_wait_ack();
+   if (fetch_instr.has_fetch_flag(FetchInstr::wait_ack)) {
+      auto cf = m_bc.cf_last;
+      if (cf && (cf->op == CF_OP_TEX || cf->op == CF_OP_VTX) && cf->ndw == 0) {
+         /* The block has just started its fetch clause. It can't be left empty (the
+          * instruction count is encoded minus one, so it would run 64 of whatever is
+          * there): it becomes the wait, and the fetch starts a new clause. */
+         cf->op = CF_OP_WAIT_ACK;
+         cf->cf_addr = 0;
+         cf->barrier = 1;
+         m_ack_suggested = false;
+      } else {
+         emit_wait_ack();
+      }
+   }
 
 
    if (!use_tc &&

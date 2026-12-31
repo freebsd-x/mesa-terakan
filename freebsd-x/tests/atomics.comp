@@ -1,0 +1,9 @@
+#version 450
+layout(local_size_x = 4) in;
+layout(set = 0, binding = 0) buffer Out { uint v[]; } out_;
+layout(push_constant) uniform Slot { uint slot; } slot_;
+// v[16] counts up from 0; each invocation keeps what the count was before it, plus 200.
+void main() {
+   uint before = atomicAdd(out_.v[16u + slot_.slot], 1u);
+   out_.v[gl_LocalInvocationIndex] = 200u + before;
+}
