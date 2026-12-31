@@ -494,6 +494,11 @@ terakan_nir_gather_resinfo_constants_usage_cube_elements_or_buffer_size_instr(
       state->resinfo_constants_usage->view_index = 1;
       return true;
    }
+   if (instr->type == nir_instr_type_intrinsic &&
+       nir_instr_as_intrinsic(instr)->intrinsic == nir_intrinsic_load_num_workgroups) {
+      state->resinfo_constants_usage->num_workgroups = 1;
+      return true;
+   }
 
    nir_src * binding_src = NULL;
    terakan_nir_get_pipeline_layout_binding_function get_binding_function = NULL;
@@ -1965,6 +1970,26 @@ terakan_nir_lower_bindings_instr(nir_builder * const builder, nir_instr * const 
                        (state->resinfo_constants_usage->base_instance ? 1 : 0),
                .format = PIPE_FORMAT_R32_UINT));
          return true;
+      case nir_intrinsic_load_num_workgroups: {
+         /* The group counts of the dispatch are three constant dwords
+          * (`terakan_resinfo_constants_usage`); the shader compiler's own way of loading them is
+          * from a buffer that isn't provided here.
+          */
+         assert(state->resinfo_constants_usage->num_workgroups);
+         BITSET_SET(state->sqk_usage_accum->srvs, TERAKAN_SRV_RANGE_RESINFO_CONSTANTS);
+         uint16_t const first_dword = (state->resinfo_constants_usage->base_instance ? 1 : 0) +
+                                      (state->resinfo_constants_usage->view_index ? 1 : 0);
+         nir_def * counts[3];
+         for (unsigned i = 0; i < 3; ++i) {
+            counts[i] = nir_load_buffer_resource_r600(
+               builder, 1, 32, nir_imm_zero(builder, 1, 32), nir_imm_zero(builder, 1, 32),
+               .access = ACCESS_CAN_REORDER, .binding = TERAKAN_SRV_RANGE_RESINFO_CONSTANTS,
+               .base = (uint16_t)sizeof(uint32_t) * (first_dword + i),
+               .format = PIPE_FORMAT_R32_UINT);
+         }
+         nir_def_replace(&intrinsic->def, nir_vec(builder, counts, 3));
+         return true;
+      }
       case nir_intrinsic_load_base_instance:
          /* The hardware's instance index starts at 0 whatever the draw's first instance is: the
           * first instance is given as constant dword 0 (`terakan_resinfo_constants_usage`).

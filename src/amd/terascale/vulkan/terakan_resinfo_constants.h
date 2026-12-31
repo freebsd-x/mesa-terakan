@@ -52,6 +52,11 @@ struct terakan_resinfo_constants_usage {
     */
    uint32_t view_index;
 
+   /* Not 0 if the compute shader reads `gl_NumWorkGroups`: the three group counts of the dispatch
+    * are then the next three constant dwords.
+    */
+   uint32_t num_workgroups;
+
    /* Constant dword indices are counts of bits in `cube_elements_or_buffer_size_for_mutable_srvs`
     * set prior to the bit for the given index of the SRV in the mutable SRV range.
     */
@@ -83,10 +88,13 @@ struct terakan_resinfo_constants_state {
    /* Of the view being drawn, for shaders with `view_index` in their usage. */
    uint32_t view_index_;
 
+   /* Of the dispatch being made, for compute shaders with `num_workgroups` in their usage. */
+   uint32_t num_workgroups_[3];
+
    struct terakan_resinfo_constants_state_stage stages_[MESA_SHADER_COMPUTE + 1];
 
    uint32_t written_constants_[MESA_SHADER_COMPUTE + 1]
-                              [2 + TERAKAN_SRV_RANGE_MUTABLE_MAX_COUNT_NON_PIXEL_OR_PIXEL];
+                              [5 + TERAKAN_SRV_RANGE_MUTABLE_MAX_COUNT_NON_PIXEL_OR_PIXEL];
 };
 
 /* Pass a NULL usage to disable the resource info constants for the stage completely. */
@@ -131,7 +139,8 @@ static inline uint8_t
 terakan_resinfo_constants_usage_leading_dwords(
    struct terakan_resinfo_constants_usage const * const usage)
 {
-   return (usage->base_instance ? 1 : 0) + (usage->view_index ? 1 : 0);
+   return (usage->base_instance ? 1 : 0) + (usage->view_index ? 1 : 0) +
+          (usage->num_workgroups ? 3 : 0);
 }
 
 /* For draws whose first instance the device reads from memory itself: before the constants are
@@ -160,6 +169,45 @@ terakan_resinfo_constants_get_base_instance_destination(
    }
    *bo_out = stage->bo;
    *va_out = stage->va;
+   return true;
+}
+
+static inline void
+terakan_resinfo_constants_set_num_workgroups(struct terakan_resinfo_constants_state * const state,
+                                             uint32_t const x, uint32_t const y,
+                                             uint32_t const z)
+{
+   state->num_workgroups_[0] = x;
+   state->num_workgroups_[1] = y;
+   state->num_workgroups_[2] = z;
+}
+
+/* As `terakan_resinfo_constants_renew_vertex`, for dispatches whose group counts the device reads
+ * from memory itself.
+ */
+static inline void
+terakan_resinfo_constants_renew_compute(struct terakan_resinfo_constants_state * const state)
+{
+   state->stages_[MESA_SHADER_COMPUTE].bo = NULL;
+}
+
+/* After applying: where the compute stage's three group counts are to be written, if the shader
+ * reads them. Returns whether it does.
+ */
+static inline bool
+terakan_resinfo_constants_get_num_workgroups_destination(
+   struct terakan_resinfo_constants_state const * const state,
+   struct terakan_bo const ** const bo_out, uint64_t * const va_out)
+{
+   struct terakan_resinfo_constants_state_stage const * const stage =
+      &state->stages_[MESA_SHADER_COMPUTE];
+   if (!(state->stages_using_resinfo_constants_ & BITFIELD_BIT(MESA_SHADER_COMPUTE)) ||
+       !stage->usage.num_workgroups || stage->bo == NULL) {
+      return false;
+   }
+   *bo_out = stage->bo;
+   *va_out = stage->va + sizeof(uint32_t) * ((stage->usage.base_instance ? 1 : 0) +
+                                             (stage->usage.view_index ? 1 : 0));
    return true;
 }
 

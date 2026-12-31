@@ -138,6 +138,7 @@ terakan_instance_logf(struct terakan_instance const * const instance,
 static struct vk_instance_extension_table const terakan_instance_extensions_supported = {
    .EXT_debug_report = true,
    .EXT_debug_utils = true,
+   .KHR_device_group_creation = true,
    .KHR_external_memory_capabilities = true,
    .KHR_get_physical_device_properties2 = true,
 

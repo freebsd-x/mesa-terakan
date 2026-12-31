@@ -731,6 +731,12 @@ terakan_physical_device_get_capabilities(
    /* VK_KHR_bind_memory2 (#158, Vulkan 1.1). */
    extensions_out->KHR_bind_memory2 = true;
 
+   /* VK_KHR_device_group (#61, Vulkan 1.1): a group of the one device, by the common code; and
+    * vkCmdDispatchBase.
+    * TODO: vkCmdDispatchBase is not tried on hardware; this is here so that it can be.
+    */
+   extensions_out->KHR_device_group = true;
+
    /* VK_KHR_descriptor_update_template (#86, Vulkan 1.1), for descriptor sets (there are no push
     * descriptors).
     */

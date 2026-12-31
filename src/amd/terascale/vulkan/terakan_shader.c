@@ -213,6 +213,9 @@ terakan_nir_from_spirv_pre_link(struct terakan_device * const device, size_t con
          .lower_inverse_ballot = true,
       };
       NIR_PASS(_, nir, nir_lower_subgroups, &lower_subgroups_options);
+      /* (What that pass asks about the subgroup in its turn, for `subgroupElect`.) */
+      NIR_PASS(_, nir, nir_shader_intrinsics_pass, terakan_shader_lower_subgroups_of_one_instr,
+               nir_metadata_control_flow, NULL);
       /* May perform further lowerings of instructions produced by `nir_lower_system_values`. */
       static nir_lower_compute_system_values_options const lower_compute_system_values_options = {};
       NIR_PASS(_, nir, nir_lower_compute_system_values, &lower_compute_system_values_options);
@@ -373,7 +376,7 @@ terakan_nir_from_spirv_pre_link(struct terakan_device * const device, size_t con
 
 /* For subgroups of one invocation, in compute shaders: the invocation is number 0 of its subgroup,
  * there are as many subgroups as invocations in the workgroup, and nothing is waited for at a
- * barrier of the subgroup.
+ * barrier of the subgroup. (Run before `nir_lower_subgroups` and after it.)
  */
 static bool
 terakan_shader_lower_subgroups_of_one_instr(nir_builder * const builder,
@@ -399,7 +402,12 @@ terakan_shader_lower_subgroups_of_one_instr(nir_builder * const builder,
    }
    case nir_intrinsic_barrier:
       if (nir_intrinsic_execution_scope(intrinsic) == SCOPE_SUBGROUP) {
-         nir_instr_remove(&intrinsic->instr);
+         /* Nothing to wait for; what it says about memory stays. */
+         if (nir_intrinsic_memory_scope(intrinsic) == SCOPE_NONE) {
+            nir_instr_remove(&intrinsic->instr);
+         } else {
+            nir_intrinsic_set_execution_scope(intrinsic, SCOPE_NONE);
+         }
          return true;
       }
       return false;

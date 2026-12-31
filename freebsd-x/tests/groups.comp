@@ -1,0 +1,9 @@
+#version 450
+// Each workgroup writes into its own place (from "slot" on) what it is and how many groups it
+// believes there are: 100 + its ID + 1000 * the group count.
+layout(local_size_x = 1) in;
+layout(set = 0, binding = 0) buffer Out { uint v[]; } out_;
+layout(push_constant) uniform Slot { uint slot; } slot_;
+void main() {
+   out_.v[slot_.slot + gl_WorkGroupID.x] = 100u + gl_WorkGroupID.x + 1000u * gl_NumWorkGroups.x;
+}

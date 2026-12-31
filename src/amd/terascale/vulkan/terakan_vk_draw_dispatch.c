@@ -399,11 +399,11 @@ terakan_vk_CmdDispatchBase(VkCommandBuffer const commandBuffer, uint32_t const b
                            uint32_t const groupCountX, uint32_t const groupCountY,
                            uint32_t const groupCountZ)
 {
-   if (baseGroupX == 0 && baseGroupY == 0 && baseGroupZ == 0) {
-      terakan_vk_CmdDispatch(commandBuffer, groupCountX, groupCountY, groupCountZ);
+   if (unlikely(groupCountX == 0 || groupCountY == 0 || groupCountZ == 0)) {
       return;
    }
-   if (unlikely(groupCountX == 0 || groupCountY == 0 || groupCountZ == 0)) {
+   if (baseGroupX == 0 && baseGroupY == 0 && baseGroupZ == 0) {
+      terakan_vk_CmdDispatch(commandBuffer, groupCountX, groupCountY, groupCountZ);
       return;
    }
 
@@ -412,6 +412,9 @@ terakan_vk_CmdDispatchBase(VkCommandBuffer const commandBuffer, uint32_t const b
 
    terakan_app_config_compute_set_vgt_compute_start(&command_writer->app_config_compute,
                                                     baseGroupX, baseGroupY, baseGroupZ);
+   /* `gl_NumWorkGroups` is the counts, whatever the base. */
+   terakan_resinfo_constants_set_num_workgroups(&command_writer->resinfo_constants_state,
+                                                groupCountX, groupCountY, groupCountZ);
 
    terakan_gfx_command_writer_before_app_dispatch(command_writer);
 
@@ -432,10 +435,17 @@ VKAPI_ATTR void VKAPI_CALL
 terakan_vk_CmdDispatch(VkCommandBuffer const commandBuffer, uint32_t const groupCountX,
                        uint32_t const groupCountY, uint32_t const groupCountZ)
 {
+   if (unlikely(groupCountX == 0 || groupCountY == 0 || groupCountZ == 0)) {
+      /* Nothing to do, and not given to the hardware (as draws of no vertices aren't). */
+      return;
+   }
+
    struct terakan_gfx_command_writer * const command_writer =
       terakan_vk_command_buffer_from_handle(commandBuffer)->core.command_writer.gfx;
 
    terakan_app_config_compute_set_vgt_compute_start(&command_writer->app_config_compute, 0, 0, 0);
+   terakan_resinfo_constants_set_num_workgroups(&command_writer->resinfo_constants_state,
+                                                groupCountX, groupCountY, groupCountZ);
 
    terakan_gfx_command_writer_before_app_dispatch(command_writer);
 
@@ -450,4 +460,104 @@ terakan_vk_CmdDispatch(VkCommandBuffer const commandBuffer, uint32_t const group
    *packet++ = groupCountZ;
    *packet++ = 1; /* `VGT_DISPATCH_INITIATOR = COMPUTE_SHADER_EN(true)` */
    terakan_gfx_command_writer_emit_done(command_writer, packet);
+}
+
+/* TODO: Not tried on hardware (compute is refused by the FreeBSD-X kernel driver for now). A group
+ * count of 0 in the buffer can't be seen here and is given to the hardware as it is: whether that
+ * is safe there is not known (a direct draw of no vertices was seen to hang a Turks; indirect
+ * draws of none were not).
+ */
+VKAPI_ATTR void VKAPI_CALL
+terakan_vk_CmdDispatchIndirect(VkCommandBuffer const commandBuffer, VkBuffer const bufferHandle,
+                               VkDeviceSize const offset)
+{
+   struct terakan_vk_buffer const * const buffer = terakan_vk_buffer_from_handle(bufferHandle);
+   uint32_t const parameters_size = 3 * (uint32_t)sizeof(uint32_t);
+   /* #MemoryIntegrity */
+   if (unlikely(buffer == NULL || buffer->bo == NULL || offset > buffer->vk.size ||
+                buffer->vk.size - offset < parameters_size)) {
+      return;
+   }
+   uint64_t const parameters_va = buffer->va + offset;
+   /* The packet has 32 bits for the address. */
+   if (unlikely(parameters_va > UINT32_MAX - parameters_size)) {
+      return;
+   }
+
+   struct terakan_gfx_command_writer * const command_writer =
+      terakan_vk_command_buffer_from_handle(commandBuffer)->core.command_writer.gfx;
+
+   terakan_app_config_compute_set_vgt_compute_start(&command_writer->app_config_compute, 0, 0, 0);
+   /* The group counts that the shader may read are copied by the device, into constants that
+    * nothing else uses.
+    */
+   terakan_resinfo_constants_renew_compute(&command_writer->resinfo_constants_state);
+
+   terakan_gfx_command_writer_before_app_dispatch(command_writer);
+
+   struct terakan_bo const * counts_bo = NULL;
+   uint64_t counts_va = 0;
+   bool const copy_counts = terakan_resinfo_constants_get_num_workgroups_destination(
+      &command_writer->resinfo_constants_state, &counts_bo, &counts_va);
+
+   uint32_t * packet = terakan_gfx_command_writer_emit_with_bo(
+      command_writer, TERAKAN_GFX_COMMAND_WRITER_EMIT_CONTENTS_DISPATCH,
+      (copy_counts ? 3 * 6 + 5 : 0) + 3, copy_counts ? 2 : 1, 0, copy_counts ? 3 * 4 + 1 : 1);
+   if (unlikely(packet == NULL)) {
+      return;
+   }
+   uint32_t const parameters_bo_reference = terakan_bo_reference_writer_add_reference(
+      &command_writer->base.bo_reference_writer, buffer->bo, true, false,
+      TERAKAN_BO_PRIORITY_DRAW_INDIRECT);
+
+   if (copy_counts) {
+      uint32_t const counts_bo_reference = terakan_bo_reference_writer_add_reference(
+         &command_writer->base.bo_reference_writer, counts_bo, false, true,
+         TERAKAN_BO_PRIORITY_UNIFORM_BUFFER);
+      for (unsigned i = 0; i < 3; ++i) {
+         uint64_t const src_va = parameters_va + sizeof(uint32_t) * i;
+         uint64_t const dst_va = counts_va + sizeof(uint32_t) * i;
+         *packet++ = PKT3(PKT3_COPY_DW, 5 - 1, 0);
+         *packet++ = TERAKAN_COPY_DW_SRC_IS_MEM | TERAKAN_COPY_DW_DST_IS_MEM;
+         uint32_t const * const packet_src = packet;
+         *packet++ = (uint32_t)src_va;
+         *packet++ = (src_va >> 32) & 0xFF;
+         uint32_t const * const packet_dst = packet;
+         *packet++ = (uint32_t)dst_va;
+         *packet++ = (dst_va >> 32) & 0xFF;
+         /* TODO: The patch identifiers of WDDM for this packet are not known. */
+         terakan_gfx_command_writer_add_relocation_for_40_bits(
+            command_writer, &packet, packet_src, packet_src + 1,
+            TERASCALE_WDDM_PATCH_IDS_40_BIT_LO(0), TERASCALE_WDDM_PATCH_IDS_40_BIT_HI(0),
+            parameters_bo_reference);
+         terakan_gfx_command_writer_add_relocation_for_40_bits(
+            command_writer, &packet, packet_dst, packet_dst + 1,
+            TERASCALE_WDDM_PATCH_IDS_40_BIT_LO(0), TERASCALE_WDDM_PATCH_IDS_40_BIT_HI(0),
+            counts_bo_reference);
+      }
+      /* As for an indirect draw's first instance: what the shader's caches hold of the constants
+       * is from before the copies.
+       */
+      *packet++ = PKT3(PKT3_SURFACE_SYNC, 4 - 1, 0);
+      *packet++ = S_0085F0_SH_ACTION_ENA(true) | S_0085F0_TC_ACTION_ENA(true) |
+                  S_0085F0_VC_ACTION_ENA(
+                     terakan_gfx_command_writer_physical_device(command_writer)
+                        ->chip_info.has_vertex_cache) |
+                  TERAKAN_BARRIER_SURFACE_SYNC_ENGINE_ME;
+      *packet++ = UINT32_MAX;
+      *packet++ = 0;
+      *packet++ = TERAKAN_BARRIER_SURFACE_SYNC_POLL_INTERVAL;
+   }
+
+   *packet++ = PKT3(PKT3_DISPATCH_INDIRECT, 3 - 2, 0) | TERAKAN_PACKET3_COMPUTE;
+   uint32_t const * const packet_address = packet;
+   *packet++ = (uint32_t)parameters_va;
+   *packet++ = 1; /* `VGT_DISPATCH_INITIATOR = COMPUTE_SHADER_EN(true)` */
+   terakan_gfx_command_writer_add_relocation(command_writer, &packet, packet_address,
+                                             *packet_address, TERASCALE_WDDM_PATCH_IDS(0, 0),
+                                             parameters_bo_reference);
+   terakan_gfx_command_writer_emit_done(command_writer, packet);
+
+   /* What the device put in the constants is not known here. */
+   terakan_resinfo_constants_renew_compute(&command_writer->resinfo_constants_state);
 }
