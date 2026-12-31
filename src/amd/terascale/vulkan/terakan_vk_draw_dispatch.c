@@ -388,6 +388,46 @@ terakan_vk_CmdDrawIndexedIndirect(VkCommandBuffer const commandBuffer, VkBuffer 
    terakan_vk_draw_indirect(commandBuffer, buffer, offset, drawCount, stride, true);
 }
 
+/* TODO: Not tried on hardware (compute is refused by the FreeBSD-X kernel driver for now). Written
+ * on the assumption that, as on the later Radeons, the workgroup IDs go from `VGT_COMPUTE_START`
+ * up to the dimensions given in the dispatch packet, which are thus the ends, not the counts.
+ * Until that is seen to hold, Vulkan 1.1 must not be reported because of this command.
+ */
+VKAPI_ATTR void VKAPI_CALL
+terakan_vk_CmdDispatchBase(VkCommandBuffer const commandBuffer, uint32_t const baseGroupX,
+                           uint32_t const baseGroupY, uint32_t const baseGroupZ,
+                           uint32_t const groupCountX, uint32_t const groupCountY,
+                           uint32_t const groupCountZ)
+{
+   if (baseGroupX == 0 && baseGroupY == 0 && baseGroupZ == 0) {
+      terakan_vk_CmdDispatch(commandBuffer, groupCountX, groupCountY, groupCountZ);
+      return;
+   }
+   if (unlikely(groupCountX == 0 || groupCountY == 0 || groupCountZ == 0)) {
+      return;
+   }
+
+   struct terakan_gfx_command_writer * const command_writer =
+      terakan_vk_command_buffer_from_handle(commandBuffer)->core.command_writer.gfx;
+
+   terakan_app_config_compute_set_vgt_compute_start(&command_writer->app_config_compute,
+                                                    baseGroupX, baseGroupY, baseGroupZ);
+
+   terakan_gfx_command_writer_before_app_dispatch(command_writer);
+
+   uint32_t * packet = terakan_gfx_command_writer_emit(
+      command_writer, TERAKAN_GFX_COMMAND_WRITER_EMIT_CONTENTS_DISPATCH, 5);
+   if (unlikely(packet == NULL)) {
+      return;
+   }
+   *packet++ = PKT3(PKT3_DISPATCH_DIRECT, 5 - 2, 0) | TERAKAN_PACKET3_COMPUTE;
+   *packet++ = baseGroupX + groupCountX;
+   *packet++ = baseGroupY + groupCountY;
+   *packet++ = baseGroupZ + groupCountZ;
+   *packet++ = 1; /* `VGT_DISPATCH_INITIATOR = COMPUTE_SHADER_EN(true)` */
+   terakan_gfx_command_writer_emit_done(command_writer, packet);
+}
+
 VKAPI_ATTR void VKAPI_CALL
 terakan_vk_CmdDispatch(VkCommandBuffer const commandBuffer, uint32_t const groupCountX,
                        uint32_t const groupCountY, uint32_t const groupCountZ)

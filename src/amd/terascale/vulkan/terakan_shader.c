@@ -37,6 +37,7 @@
 #include "gallium/drivers/r600/evergreend.h"
 #include "gallium/drivers/r600/sfn/sfn_nir.h"
 #include "gallium/drivers/r600/sfn/sfn_nir_lower_tex.h"
+#include "compiler/nir/nir_builder.h"
 #include "spirv/nir_spirv.h"
 #include "util/bitscan.h"
 #include "util/macros.h"
@@ -47,6 +48,10 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
+
+static bool terakan_shader_lower_subgroups_of_one_instr(nir_builder * builder,
+                                                        nir_intrinsic_instr * intrinsic,
+                                                        void * data);
 
 struct terakan_shader_ring const terakan_shader_rings[TERAKAN_SHADER_RING_INDEX_COUNT] = {
    [TERAKAN_SHADER_RING_INDEX_LSTMP] =
@@ -190,6 +195,24 @@ terakan_nir_from_spirv_pre_link(struct terakan_device * const device, size_t con
    /* Lower system values that are never represented by system varyings. */
    NIR_PASS(_, nir, nir_lower_system_values);
    if (nir->info.stage == MESA_SHADER_COMPUTE) {
+      /* Subgroups are of one invocation (`subgroupSize`): what is asked about a subgroup is
+       * answered for the invocation alone.
+       */
+      NIR_PASS(_, nir, nir_shader_intrinsics_pass, terakan_shader_lower_subgroups_of_one_instr,
+               nir_metadata_control_flow, NULL);
+      static nir_lower_subgroups_options const lower_subgroups_options = {
+         .subgroup_size = 1,
+         .ballot_bit_size = 32,
+         .ballot_components = 4,
+         .lower_to_scalar = true,
+         .lower_vote_trivial = true,
+         .lower_first_invocation_to_ballot = true,
+         .lower_read_first_invocation = true,
+         .lower_subgroup_masks = true,
+         .lower_elect = true,
+         .lower_inverse_ballot = true,
+      };
+      NIR_PASS(_, nir, nir_lower_subgroups, &lower_subgroups_options);
       /* May perform further lowerings of instructions produced by `nir_lower_system_values`. */
       static nir_lower_compute_system_values_options const lower_compute_system_values_options = {};
       NIR_PASS(_, nir, nir_lower_compute_system_values, &lower_compute_system_values_options);
@@ -346,6 +369,43 @@ terakan_nir_from_spirv_pre_link(struct terakan_device * const device, size_t con
    NIR_PASS(_, nir, nir_lower_pack);
 
    return nir;
+}
+
+/* For subgroups of one invocation, in compute shaders: the invocation is number 0 of its subgroup,
+ * there are as many subgroups as invocations in the workgroup, and nothing is waited for at a
+ * barrier of the subgroup.
+ */
+static bool
+terakan_shader_lower_subgroups_of_one_instr(nir_builder * const builder,
+                                            nir_intrinsic_instr * const intrinsic,
+                                            UNUSED void * const data)
+{
+   builder->cursor = nir_before_instr(&intrinsic->instr);
+   switch (intrinsic->intrinsic) {
+   case nir_intrinsic_load_subgroup_invocation:
+      nir_def_replace(&intrinsic->def, nir_imm_int(builder, 0));
+      return true;
+   case nir_intrinsic_load_subgroup_id:
+      nir_def_replace(&intrinsic->def, nir_load_local_invocation_index(builder));
+      return true;
+   case nir_intrinsic_load_num_subgroups: {
+      nir_def * const workgroup_size = nir_load_workgroup_size(builder);
+      nir_def_replace(&intrinsic->def,
+                      nir_imul(builder,
+                               nir_imul(builder, nir_channel(builder, workgroup_size, 0),
+                                        nir_channel(builder, workgroup_size, 1)),
+                               nir_channel(builder, workgroup_size, 2)));
+      return true;
+   }
+   case nir_intrinsic_barrier:
+      if (nir_intrinsic_execution_scope(intrinsic) == SCOPE_SUBGROUP) {
+         nir_instr_remove(&intrinsic->instr);
+         return true;
+      }
+      return false;
+   default:
+      return false;
+   }
 }
 
 static unsigned

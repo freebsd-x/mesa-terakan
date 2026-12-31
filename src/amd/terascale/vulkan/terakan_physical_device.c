@@ -764,6 +764,17 @@ terakan_physical_device_get_capabilities(
    properties_out->maxMultiviewViewCount = 6;
    properties_out->maxMultiviewInstanceIndex = INT32_MAX;
 
+   /* Subgroups (Vulkan 1.1): of one invocation, in compute shaders, with the operations that such
+    * a subgroup has by itself.
+    */
+   properties_out->subgroupSize = 1;
+   properties_out->subgroupSupportedStages = VK_SHADER_STAGE_COMPUTE_BIT;
+   properties_out->subgroupSupportedOperations = VK_SUBGROUP_FEATURE_BASIC_BIT;
+   properties_out->subgroupQuadOperationsInAllStages = VK_FALSE;
+
+   /* (Vulkan 1.1.) Primitives are clipped to the user's clip planes as well. */
+   properties_out->pointClippingBehavior = VK_POINT_CLIPPING_BEHAVIOR_ALL_CLIP_PLANES;
+
    /* VK_EXT_host_query_reset (#262, Vulkan 1.2). */
    extensions_out->EXT_host_query_reset = true;
    features_out->hostQueryReset = true;

@@ -428,6 +428,16 @@ terakan_vk_GetPhysicalDeviceImageFormatProperties2(
    return VK_SUCCESS;
 }
 
+/* No sparse images. */
+VKAPI_ATTR void VKAPI_CALL
+terakan_vk_GetImageSparseMemoryRequirements2(
+   UNUSED VkDevice const device, UNUSED VkImageSparseMemoryRequirementsInfo2 const * const pInfo,
+   uint32_t * const pSparseMemoryRequirementCount,
+   UNUSED VkSparseImageMemoryRequirements2 * const pSparseMemoryRequirements)
+{
+   *pSparseMemoryRequirementCount = 0;
+}
+
 VKAPI_ATTR void VKAPI_CALL
 terakan_vk_GetPhysicalDeviceSparseImageFormatProperties2(
    UNUSED VkPhysicalDevice const physicalDevice,
