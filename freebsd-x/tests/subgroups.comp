@@ -1,0 +1,17 @@
+#version 450
+#extension GL_KHR_shader_subgroup_basic : require
+layout(local_size_x = 4) in;
+layout(set = 0, binding = 0) buffer Out { uint v[]; } out_;
+layout(push_constant) uniform Slot { uint slot; } slot_;
+void main() {
+   uint at = 6u * gl_LocalInvocationIndex;
+   out_.v[at] = gl_SubgroupSize;
+   out_.v[at + 1u] = gl_NumSubgroups;
+   out_.v[at + 2u] = gl_SubgroupID;
+   out_.v[at + 3u] = gl_SubgroupInvocationID;
+   out_.v[at + 4u] = subgroupElect() ? 1u : 0u;
+   out_.v[at + 5u] = 50u;
+   subgroupBarrier();
+   subgroupMemoryBarrierBuffer();
+   out_.v[at + 5u] += gl_LocalInvocationIndex;
+}

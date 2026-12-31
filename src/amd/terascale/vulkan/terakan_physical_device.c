@@ -733,7 +733,6 @@ terakan_physical_device_get_capabilities(
 
    /* VK_KHR_device_group (#61, Vulkan 1.1): a group of the one device, by the common code; and
     * vkCmdDispatchBase.
-    * TODO: vkCmdDispatchBase is not tried on hardware; this is here so that it can be.
     */
    extensions_out->KHR_device_group = true;
 

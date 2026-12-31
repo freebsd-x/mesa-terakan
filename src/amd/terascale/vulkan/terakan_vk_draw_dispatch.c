@@ -388,10 +388,9 @@ terakan_vk_CmdDrawIndexedIndirect(VkCommandBuffer const commandBuffer, VkBuffer 
    terakan_vk_draw_indirect(commandBuffer, buffer, offset, drawCount, stride, true);
 }
 
-/* TODO: Not tried on hardware (compute is refused by the FreeBSD-X kernel driver for now). Written
- * on the assumption that, as on the later Radeons, the workgroup IDs go from `VGT_COMPUTE_START`
- * up to the dimensions given in the dispatch packet, which are thus the ends, not the counts.
- * Until that is seen to hold, Vulkan 1.1 must not be reported because of this command.
+/* The workgroup IDs go from `VGT_COMPUTE_START` up to the dimensions given in the dispatch packet,
+ * which are thus the ends, not the counts (seen on a Turks, on the X axis:
+ * freebsd-x/tests/groups.c).
  */
 VKAPI_ATTR void VKAPI_CALL
 terakan_vk_CmdDispatchBase(VkCommandBuffer const commandBuffer, uint32_t const baseGroupX,
@@ -462,8 +461,7 @@ terakan_vk_CmdDispatch(VkCommandBuffer const commandBuffer, uint32_t const group
    terakan_gfx_command_writer_emit_done(command_writer, packet);
 }
 
-/* TODO: Not tried on hardware (compute is refused by the FreeBSD-X kernel driver for now). A group
- * count of 0 in the buffer can't be seen here and is given to the hardware as it is: whether that
+/* TODO: A group count of 0 in the buffer can't be seen here and is given to the hardware as it is: whether that
  * is safe there is not known (a direct draw of no vertices was seen to hang a Turks; indirect
  * draws of none were not).
  */
