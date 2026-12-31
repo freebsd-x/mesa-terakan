@@ -113,8 +113,11 @@ terakan_vk_CmdDraw(VkCommandBuffer const commandBuffer, uint32_t const vertexCou
                    uint32_t const instanceCount, uint32_t const firstVertex,
                    uint32_t const firstInstance)
 {
-   if (unlikely(instanceCount == 0)) {
-      /* `VGT_NUM_INSTANCES` 0 is interpreted as 1. */
+   if (unlikely(instanceCount == 0 || vertexCount == 0)) {
+      /* `VGT_NUM_INSTANCES` 0 is interpreted as 1.
+       * A draw of no vertices is not given to the hardware either (Gallium's r600 doesn't; on a
+       * Turks the 3D engine was seen to hang in a command buffer that had one).
+       */
       return;
    }
 
@@ -147,8 +150,8 @@ terakan_vk_CmdDrawIndexed(VkCommandBuffer const commandBuffer, uint32_t const in
                           uint32_t const instanceCount, uint32_t const firstIndex,
                           int32_t const vertexOffset, uint32_t const firstInstance)
 {
-   if (unlikely(instanceCount == 0)) {
-      /* `VGT_NUM_INSTANCES` 0 is interpreted as 1. */
+   if (unlikely(instanceCount == 0 || indexCount == 0)) {
+      /* `VGT_NUM_INSTANCES` 0 is interpreted as 1; no indices: see `terakan_vk_CmdDraw`. */
       return;
    }
 
