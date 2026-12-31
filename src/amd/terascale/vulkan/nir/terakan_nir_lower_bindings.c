@@ -1383,7 +1383,7 @@ terakan_nir_lower_bindings_instr_load_ssbo(nir_builder * const builder,
    uint8_t const first_srv_index = TERAKAN_SRV_RANGE_MUTABLE_BASE + mutable_srv_binding.base;
    uint8_t const last_srv_index = first_srv_index + (mutable_srv_binding.array_size - (uint8_t)1);
    BITSET_SET_RANGE(state->sqk_usage_accum->srvs, first_srv_index, last_srv_index);
-   if (!invocation_scope_coherent) {
+   if (invocation_scope_coherent) {
       BITSET_SET_RANGE(state->sqk_usage_accum->srvs_uncached, first_srv_index, last_srv_index);
    }
 
@@ -1621,7 +1621,7 @@ terakan_nir_lower_bindings_instr_image_load(nir_builder * const builder,
 
    if (is_buffer) {
       BITSET_SET_RANGE(state->sqk_usage_accum->srvs, first_srv_index, last_srv_index);
-      if (!invocation_scope_coherent) {
+      if (invocation_scope_coherent) {
          BITSET_SET_RANGE(state->sqk_usage_accum->srvs_uncached, first_srv_index, last_srv_index);
       }
       nir_def_replace(&intrinsic->def, nir_load_buffer_resource_r600(

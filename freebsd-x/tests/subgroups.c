@@ -12,7 +12,7 @@
 #include "subgroups_comp.h"
 
 #define MUST(call) do { VkResult r_ = (call); if (r_ != VK_SUCCESS) { printf("FAIL  %s = %d\n", #call, r_); return 2; } } while (0)
-enum { SLOT = 6, SLOTS = 4 };
+enum { SLOT = 7, SLOTS = 4 };
 
 static uint32_t memory_type(VkPhysicalDevice p, uint32_t bits, VkMemoryPropertyFlags want)
 {
@@ -101,6 +101,8 @@ int main(void)
    MUST(vkBeginCommandBuffer(cb, &begin));
    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
    vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, &set, 0, NULL);
+   uint32_t const slot = 0;
+   vkCmdPushConstants(cb, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, 4, &slot);
    vkCmdDispatch(cb, 1, 1, 1);
    MUST(vkEndCommandBuffer(cb));
    VkSubmitInfo const submit = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &cb};
@@ -112,10 +114,10 @@ int main(void)
    uint32_t elected = 0;
    for (uint32_t i = 0; i < SLOTS; ++i) {
       uint32_t const * w = words + SLOT * i;
-      int ok = w[0] != 0 && w[1] != 0 && w[2] < w[1] && w[3] < w[0] && w[4] <= 1 && w[5] == 50 + i;
+      int ok = w[0] != 0 && w[1] != 0 && w[2] < w[1] && w[3] < w[0] && w[4] <= 1 && w[5] == 50 + i && w[6] == 80 + i;
       if (card) ok = ok && w[0] == 1 && w[1] == SLOTS && w[2] == i && w[3] == 0 && w[4] == 1;
       for (uint32_t k = 0; k < i; ++k) ok = ok && !(words[SLOT * k + 2] == w[2] && words[SLOT * k + 3] == w[3]);
-      printf("%s  invocation %u: subgroups of %u, %u of them; subgroup %u, place %u, elected %u, number %u\n", ok ? "ok  " : "FAIL", i, w[0], w[1], w[2], w[3], w[4], w[5]);
+      printf("%s  invocation %u: subgroups of %u, %u of them; subgroup %u, place %u, elected %u, number %u, without a barrier %u\n", ok ? "ok  " : "FAIL", i, w[0], w[1], w[2], w[3], w[4], w[5], w[6]);
       elected += w[4];
       failures += !ok;
    }

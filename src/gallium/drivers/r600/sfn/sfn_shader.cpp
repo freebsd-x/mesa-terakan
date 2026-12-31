@@ -1864,7 +1864,10 @@ Shader::emit_load_buffer_resource(nir_intrinsic_instr *instr)
    }
 
    if (!(access & ACCESS_CAN_REORDER)) {
-      /* Need write-read coherence within the invocation. */
+      /* Need write-read coherence within the invocation: after the writes before
+       * it, and those finished (the resource itself is to be bound as uncached).
+       */
+      fetch->set_fetch_flag(FetchInstr::wait_ack);
       chain_ssbo_read(fetch);
    }
 

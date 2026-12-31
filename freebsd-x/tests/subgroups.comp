@@ -4,7 +4,7 @@ layout(local_size_x = 4) in;
 layout(set = 0, binding = 0) buffer Out { uint v[]; } out_;
 layout(push_constant) uniform Slot { uint slot; } slot_;
 void main() {
-   uint at = 6u * gl_LocalInvocationIndex;
+   uint at = 7u * gl_LocalInvocationIndex;
    out_.v[at] = gl_SubgroupSize;
    out_.v[at + 1u] = gl_NumSubgroups;
    out_.v[at + 2u] = gl_SubgroupID;
@@ -14,4 +14,8 @@ void main() {
    subgroupBarrier();
    subgroupMemoryBarrierBuffer();
    out_.v[at + 5u] += gl_LocalInvocationIndex;
+   // Written and read back by the same invocation, with no barrier: has to be seen as well.
+   // (Through "slot", which is 0, so that the compiler can't tell it is the same place.)
+   out_.v[at + 6u] = 80u;
+   out_.v[at + 6u + slot_.slot] += gl_LocalInvocationIndex;
 }
