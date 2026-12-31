@@ -86,7 +86,9 @@ int main(void)
    smi.codeSize = sizeof(frag_code);
    smi.pCode = frag_code;
    MUST(vkCreateShaderModule(device, &smi, NULL, &frag));
-   static uint32_t const draws[4][4] = {{6, 2, 0, 0}, {6, 2, 0, 5}, {6, 1, 6, 3}, {6, 0, 0, 7}};
+   uint32_t draws[4][4] = {{6, 2, 0, 0}, {6, 2, 0, 5}, {6, 1, 6, 3}, {6, 0, 0, 7}};
+   /* (THIRD="6 1 0 3": other numbers for the third draw, to look into a failure.) */
+   if (getenv("THIRD") != NULL) sscanf(getenv("THIRD"), "%u %u %u %u", &draws[2][0], &draws[2][1], &draws[2][2], &draws[2][3]);
    VkBufferCreateInfo const dbi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = sizeof(draws), .usage = VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT};
    VkBuffer draws_buffer;
    MUST(vkCreateBuffer(device, &dbi, NULL, &draws_buffer));
@@ -130,6 +132,9 @@ int main(void)
    VkRenderPassBeginInfo const rbi = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .renderPass = pass, .framebuffer = framebuffer, .renderArea = scissor, .clearValueCount = 1, .pClearValues = &clear};
    vkCmdBeginRenderPass(cb, &rbi, VK_SUBPASS_CONTENTS_INLINE);
    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+   /* (A vkCmdDraw of no vertices was here, to leave another first instance behind: the card's 3D
+    * engine hung, twice in two runs, and the kernel driver reset it. Not looked into yet.)
+    */
    for (uint32_t i = 0; i < 4; ++i) vkCmdDrawIndirect(cb, draws_buffer, 16 * i, 1, 16);
    vkCmdDraw(cb, 6, 1, 0, 4);    /* a plain draw after them: instance 4 */
    vkCmdEndRenderPass(cb);
