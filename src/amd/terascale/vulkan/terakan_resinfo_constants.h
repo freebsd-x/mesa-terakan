@@ -47,6 +47,11 @@ struct terakan_resinfo_constants_usage {
     */
    uint32_t base_instance;
 
+   /* Not 0 if the shader reads `gl_ViewIndex`: the view being drawn is then the next constant
+    * dword (multiview is one draw for each view, see `terakan_vk_command_buffer_bind_view`).
+    */
+   uint32_t view_index;
+
    /* Constant dword indices are counts of bits in `cube_elements_or_buffer_size_for_mutable_srvs`
     * set prior to the bit for the given index of the SRV in the mutable SRV range.
     */
@@ -75,10 +80,13 @@ struct terakan_resinfo_constants_state {
    /* Of the draw being made, for vertex shaders with `base_instance` in their usage. */
    uint32_t base_instance_;
 
+   /* Of the view being drawn, for shaders with `view_index` in their usage. */
+   uint32_t view_index_;
+
    struct terakan_resinfo_constants_state_stage stages_[MESA_SHADER_COMPUTE + 1];
 
    uint32_t written_constants_[MESA_SHADER_COMPUTE + 1]
-                              [1 + TERAKAN_SRV_RANGE_MUTABLE_MAX_COUNT_NON_PIXEL_OR_PIXEL];
+                              [2 + TERAKAN_SRV_RANGE_MUTABLE_MAX_COUNT_NON_PIXEL_OR_PIXEL];
 };
 
 /* Pass a NULL usage to disable the resource info constants for the stage completely. */
@@ -109,6 +117,21 @@ terakan_resinfo_constants_set_base_instance(struct terakan_resinfo_constants_sta
                                             uint32_t const base_instance)
 {
    state->base_instance_ = base_instance;
+}
+
+static inline void
+terakan_resinfo_constants_set_view_index(struct terakan_resinfo_constants_state * const state,
+                                         uint32_t const view_index)
+{
+   state->view_index_ = view_index;
+}
+
+/* The constant dwords before those of the SRVs. */
+static inline uint8_t
+terakan_resinfo_constants_usage_leading_dwords(
+   struct terakan_resinfo_constants_usage const * const usage)
+{
+   return (usage->base_instance ? 1 : 0) + (usage->view_index ? 1 : 0);
 }
 
 /* For draws whose first instance the device reads from memory itself: before the constants are

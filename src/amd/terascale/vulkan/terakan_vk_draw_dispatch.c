@@ -111,6 +111,38 @@ terakan_vk_before_draw(struct terakan_vk_command_buffer * const command_buffer)
    terakan_gfx_command_writer_before_app_draw(command_buffer->core.command_writer.gfx);
 }
 
+/* Multiview: the views that are still to be drawn, the next of which is bound; false when there's
+ * none left. Where the render pass instance has no views, true once.
+ */
+static inline bool
+terakan_vk_draw_next_view(struct terakan_vk_command_buffer * const command_buffer,
+                          uint32_t * const views_remaining, bool * const started)
+{
+   if (!*started) {
+      *started = true;
+      *views_remaining = command_buffer->multiview_.view_mask;
+      if (*views_remaining == 0) {
+         return true;
+      }
+   }
+   if (*views_remaining == 0) {
+      return false;
+   }
+   terakan_vk_command_buffer_bind_view(command_buffer, (unsigned)u_bit_scan(views_remaining));
+   return true;
+}
+
+/* The statement after it is done for each view of the render pass instance, the view's layers
+ * and index bound, or once if it has no views.
+ */
+#define TERAKAN_VK_DRAW_FOR_EACH_VIEW(command_buffer)                                            \
+   for (struct {                                                                                 \
+           uint32_t views;                                                                       \
+           bool started;                                                                         \
+        } terakan_views_ = {0, false};                                                           \
+        terakan_vk_draw_next_view((command_buffer), &terakan_views_.views,                       \
+                                  &terakan_views_.started);)
+
 VKAPI_ATTR void VKAPI_CALL
 terakan_vk_CmdDraw(VkCommandBuffer const commandBuffer, uint32_t const vertexCount,
                    uint32_t const instanceCount, uint32_t const firstVertex,
@@ -135,17 +167,19 @@ terakan_vk_CmdDraw(VkCommandBuffer const commandBuffer, uint32_t const vertexCou
                                                                  false);
    terakan_vk_draw_set_vertex_instance_offsets(command_writer, firstVertex, firstInstance);
 
-   terakan_vk_before_draw(command_buffer);
+   TERAKAN_VK_DRAW_FOR_EACH_VIEW (command_buffer) {
+      terakan_vk_before_draw(command_buffer);
 
-   uint32_t * packet = terakan_gfx_command_writer_emit(
-      command_writer, TERAKAN_GFX_COMMAND_WRITER_EMIT_CONTENTS_DRAW, 3);
-   if (unlikely(packet == NULL)) {
-      return;
+      uint32_t * packet = terakan_gfx_command_writer_emit(
+         command_writer, TERAKAN_GFX_COMMAND_WRITER_EMIT_CONTENTS_DRAW, 3);
+      if (unlikely(packet == NULL)) {
+         return;
+      }
+      *packet++ = PKT3(PKT3_DRAW_INDEX_AUTO, 3 - 2, 0);
+      *packet++ = vertexCount;
+      *packet++ = S_0287F0_SOURCE_SELECT(V_0287F0_DI_SRC_SEL_AUTO_INDEX);
+      terakan_gfx_command_writer_emit_done(command_writer, packet);
    }
-   *packet++ = PKT3(PKT3_DRAW_INDEX_AUTO, 3 - 2, 0);
-   *packet++ = vertexCount;
-   *packet++ = S_0287F0_SOURCE_SELECT(V_0287F0_DI_SRC_SEL_AUTO_INDEX);
-   terakan_gfx_command_writer_emit_done(command_writer, packet);
 }
 
 VKAPI_ATTR void VKAPI_CALL
@@ -170,18 +204,20 @@ terakan_vk_CmdDrawIndexed(VkCommandBuffer const commandBuffer, uint32_t const in
    terakan_vk_draw_set_vertex_instance_offsets(command_writer, (uint32_t)vertexOffset,
                                                firstInstance);
 
-   terakan_vk_before_draw(command_buffer);
+   TERAKAN_VK_DRAW_FOR_EACH_VIEW (command_buffer) {
+      terakan_vk_before_draw(command_buffer);
 
-   uint32_t * packet = terakan_gfx_command_writer_emit(
-      command_writer, TERAKAN_GFX_COMMAND_WRITER_EMIT_CONTENTS_DRAW, 4);
-   if (unlikely(packet == NULL)) {
-      return;
+      uint32_t * packet = terakan_gfx_command_writer_emit(
+         command_writer, TERAKAN_GFX_COMMAND_WRITER_EMIT_CONTENTS_DRAW, 4);
+      if (unlikely(packet == NULL)) {
+         return;
+      }
+      *packet++ = PKT3(EG_PKT3_DRAW_INDEX_OFFSET, 4 - 2, 0);
+      *packet++ = firstIndex;
+      *packet++ = indexCount;
+      *packet++ = S_0287F0_SOURCE_SELECT(V_0287F0_DI_SRC_SEL_DMA);
+      terakan_gfx_command_writer_emit_done(command_writer, packet);
    }
-   *packet++ = PKT3(EG_PKT3_DRAW_INDEX_OFFSET, 4 - 2, 0);
-   *packet++ = firstIndex;
-   *packet++ = indexCount;
-   *packet++ = S_0287F0_SOURCE_SELECT(V_0287F0_DI_SRC_SEL_DMA);
-   terakan_gfx_command_writer_emit_done(command_writer, packet);
 }
 
 #ifndef PKT3_COPY_DW
@@ -241,96 +277,98 @@ terakan_vk_draw_indirect(VkCommandBuffer const commandBuffer, VkBuffer const buf
          break;
       }
 
-      terakan_resinfo_constants_renew_vertex(&command_writer->resinfo_constants_state);
+      TERAKAN_VK_DRAW_FOR_EACH_VIEW (command_buffer) {
+         terakan_resinfo_constants_renew_vertex(&command_writer->resinfo_constants_state);
 
-      terakan_vk_before_draw(command_buffer);
+         terakan_vk_before_draw(command_buffer);
 
-      struct terakan_bo const * base_instance_bo = NULL;
-      uint64_t base_instance_va = 0;
-      bool const copy_base_instance = terakan_resinfo_constants_get_base_instance_destination(
-         &command_writer->resinfo_constants_state, &base_instance_bo, &base_instance_va);
+         struct terakan_bo const * base_instance_bo = NULL;
+         uint64_t base_instance_va = 0;
+         bool const copy_base_instance = terakan_resinfo_constants_get_base_instance_destination(
+            &command_writer->resinfo_constants_state, &base_instance_bo, &base_instance_va);
 
-      uint32_t * packet = terakan_gfx_command_writer_emit_with_bo(
-         command_writer, TERAKAN_GFX_COMMAND_WRITER_EMIT_CONTENTS_DRAW,
-         6 + (copy_base_instance ? 6 + 5 : 0) + 4 + 3, copy_base_instance ? 2 : 1, 0,
-         copy_base_instance ? 4 : 2);
-      if (unlikely(packet == NULL)) {
-         return;
-      }
-      uint32_t const parameters_bo_reference = terakan_bo_reference_writer_add_reference(
-         &command_writer->base.bo_reference_writer, buffer->bo, true, false,
-         TERAKAN_BO_PRIORITY_DRAW_INDIRECT);
+         uint32_t * packet = terakan_gfx_command_writer_emit_with_bo(
+            command_writer, TERAKAN_GFX_COMMAND_WRITER_EMIT_CONTENTS_DRAW,
+            6 + (copy_base_instance ? 6 + 5 : 0) + 4 + 3, copy_base_instance ? 2 : 1, 0,
+            copy_base_instance ? 4 : 2);
+         if (unlikely(packet == NULL)) {
+            return;
+         }
+         uint32_t const parameters_bo_reference = terakan_bo_reference_writer_add_reference(
+            &command_writer->base.bo_reference_writer, buffer->bo, true, false,
+            TERAKAN_BO_PRIORITY_DRAW_INDIRECT);
 
-      /* First vertex (the third dword) or vertex offset (the fourth). */
-      uint64_t const first_vertex_va = parameters_va + sizeof(uint32_t) * (indexed ? 3 : 2);
-      *packet++ = PKT3(PKT3_COPY_DW, 5 - 1, 0);
-      *packet++ = TERAKAN_COPY_DW_SRC_IS_MEM;
-      uint32_t const * const packet_first_vertex = packet;
-      *packet++ = (uint32_t)first_vertex_va;
-      *packet++ = (first_vertex_va >> 32) & 0xFF;
-      *packet++ = R_028408_VGT_INDX_OFFSET >> 2;
-      *packet++ = 0;
-      /* TODO: The patch identifiers of WDDM for this packet are not known. */
-      terakan_gfx_command_writer_add_relocation_for_40_bits(
-         command_writer, &packet, packet_first_vertex, packet_first_vertex + 1,
-         TERASCALE_WDDM_PATCH_IDS_40_BIT_LO(0), TERASCALE_WDDM_PATCH_IDS_40_BIT_HI(0),
-         parameters_bo_reference);
-
-      if (copy_base_instance) {
-         /* First instance: the last dword. */
-         uint64_t const first_instance_va = parameters_va + sizeof(uint32_t) * (indexed ? 4 : 3);
+         /* First vertex (the third dword) or vertex offset (the fourth). */
+         uint64_t const first_vertex_va = parameters_va + sizeof(uint32_t) * (indexed ? 3 : 2);
          *packet++ = PKT3(PKT3_COPY_DW, 5 - 1, 0);
-         *packet++ = TERAKAN_COPY_DW_SRC_IS_MEM | TERAKAN_COPY_DW_DST_IS_MEM;
-         uint32_t const * const packet_src = packet;
-         *packet++ = (uint32_t)first_instance_va;
-         *packet++ = (first_instance_va >> 32) & 0xFF;
-         uint32_t const * const packet_dst = packet;
-         *packet++ = (uint32_t)base_instance_va;
-         *packet++ = (base_instance_va >> 32) & 0xFF;
+         *packet++ = TERAKAN_COPY_DW_SRC_IS_MEM;
+         uint32_t const * const packet_first_vertex = packet;
+         *packet++ = (uint32_t)first_vertex_va;
+         *packet++ = (first_vertex_va >> 32) & 0xFF;
+         *packet++ = R_028408_VGT_INDX_OFFSET >> 2;
+         *packet++ = 0;
+         /* TODO: The patch identifiers of WDDM for this packet are not known. */
          terakan_gfx_command_writer_add_relocation_for_40_bits(
-            command_writer, &packet, packet_src, packet_src + 1,
+            command_writer, &packet, packet_first_vertex, packet_first_vertex + 1,
             TERASCALE_WDDM_PATCH_IDS_40_BIT_LO(0), TERASCALE_WDDM_PATCH_IDS_40_BIT_HI(0),
             parameters_bo_reference);
+
+         if (copy_base_instance) {
+            /* First instance: the last dword. */
+            uint64_t const first_instance_va = parameters_va + sizeof(uint32_t) * (indexed ? 4 : 3);
+            *packet++ = PKT3(PKT3_COPY_DW, 5 - 1, 0);
+            *packet++ = TERAKAN_COPY_DW_SRC_IS_MEM | TERAKAN_COPY_DW_DST_IS_MEM;
+            uint32_t const * const packet_src = packet;
+            *packet++ = (uint32_t)first_instance_va;
+            *packet++ = (first_instance_va >> 32) & 0xFF;
+            uint32_t const * const packet_dst = packet;
+            *packet++ = (uint32_t)base_instance_va;
+            *packet++ = (base_instance_va >> 32) & 0xFF;
+            terakan_gfx_command_writer_add_relocation_for_40_bits(
+               command_writer, &packet, packet_src, packet_src + 1,
+               TERASCALE_WDDM_PATCH_IDS_40_BIT_LO(0), TERASCALE_WDDM_PATCH_IDS_40_BIT_HI(0),
+               parameters_bo_reference);
+            terakan_gfx_command_writer_add_relocation_for_40_bits(
+               command_writer, &packet, packet_dst, packet_dst + 1,
+               TERASCALE_WDDM_PATCH_IDS_40_BIT_LO(0), TERASCALE_WDDM_PATCH_IDS_40_BIT_HI(0),
+               terakan_bo_reference_writer_add_reference(&command_writer->base.bo_reference_writer,
+                                                         base_instance_bo, false, true,
+                                                         TERAKAN_BO_PRIORITY_UNIFORM_BUFFER));
+            /* The shader fetches the constants as a resource: what its caches hold of them is from
+             * before the copy.
+             */
+            *packet++ = PKT3(PKT3_SURFACE_SYNC, 4 - 1, 0);
+            *packet++ = S_0085F0_SH_ACTION_ENA(true) | S_0085F0_TC_ACTION_ENA(true) |
+                        S_0085F0_VC_ACTION_ENA(terakan_gfx_command_writer_physical_device(command_writer)
+                                                  ->chip_info.has_vertex_cache) |
+                        TERAKAN_BARRIER_SURFACE_SYNC_ENGINE_ME;
+            *packet++ = UINT32_MAX;
+            *packet++ = 0;
+            *packet++ = TERAKAN_BARRIER_SURFACE_SYNC_POLL_INTERVAL;
+         }
+
+         *packet++ = PKT3(EG_PKT3_SET_BASE, 3 - 1, 0);
+         *packet++ = EG_DRAW_INDEX_INDIRECT_PATCH_TABLE_BASE;
+         uint32_t const * const packet_base = packet;
+         *packet++ = (uint32_t)base_va;
+         *packet++ = (base_va >> 32) & 0xFF;
          terakan_gfx_command_writer_add_relocation_for_40_bits(
-            command_writer, &packet, packet_dst, packet_dst + 1,
+            command_writer, &packet, packet_base, packet_base + 1,
             TERASCALE_WDDM_PATCH_IDS_40_BIT_LO(0), TERASCALE_WDDM_PATCH_IDS_40_BIT_HI(0),
-            terakan_bo_reference_writer_add_reference(&command_writer->base.bo_reference_writer,
-                                                      base_instance_bo, false, true,
-                                                      TERAKAN_BO_PRIORITY_UNIFORM_BUFFER));
-         /* The shader fetches the constants as a resource: what its caches hold of them is from
-          * before the copy.
-          */
-         *packet++ = PKT3(PKT3_SURFACE_SYNC, 4 - 1, 0);
-         *packet++ = S_0085F0_SH_ACTION_ENA(true) | S_0085F0_TC_ACTION_ENA(true) |
-                     S_0085F0_VC_ACTION_ENA(terakan_gfx_command_writer_physical_device(command_writer)
-                                               ->chip_info.has_vertex_cache) |
-                     TERAKAN_BARRIER_SURFACE_SYNC_ENGINE_ME;
-         *packet++ = UINT32_MAX;
-         *packet++ = 0;
-         *packet++ = TERAKAN_BARRIER_SURFACE_SYNC_POLL_INTERVAL;
+            parameters_bo_reference);
+
+         *packet++ = PKT3(indexed ? EG_PKT3_DRAW_INDEX_INDIRECT : EG_PKT3_DRAW_INDIRECT, 2 - 1, 0);
+         *packet++ = (uint32_t)(parameters_va - base_va);
+         *packet++ = S_0287F0_SOURCE_SELECT(indexed ? V_0287F0_DI_SRC_SEL_DMA
+                                                    : V_0287F0_DI_SRC_SEL_AUTO_INDEX);
+
+         terakan_gfx_command_writer_emit_done(command_writer, packet);
+
+         /* What the device took from the buffer is in the registers now. */
+         terakan_hw_config_shared_draw_after_indirect(&command_writer->hw_config_shared);
+         terakan_hw_config_draw_invalidate_vgt_index_offset(&command_writer->hw_config_draw);
+         terakan_resinfo_constants_renew_vertex(&command_writer->resinfo_constants_state);
       }
-
-      *packet++ = PKT3(EG_PKT3_SET_BASE, 3 - 1, 0);
-      *packet++ = EG_DRAW_INDEX_INDIRECT_PATCH_TABLE_BASE;
-      uint32_t const * const packet_base = packet;
-      *packet++ = (uint32_t)base_va;
-      *packet++ = (base_va >> 32) & 0xFF;
-      terakan_gfx_command_writer_add_relocation_for_40_bits(
-         command_writer, &packet, packet_base, packet_base + 1,
-         TERASCALE_WDDM_PATCH_IDS_40_BIT_LO(0), TERASCALE_WDDM_PATCH_IDS_40_BIT_HI(0),
-         parameters_bo_reference);
-
-      *packet++ = PKT3(indexed ? EG_PKT3_DRAW_INDEX_INDIRECT : EG_PKT3_DRAW_INDIRECT, 2 - 1, 0);
-      *packet++ = (uint32_t)(parameters_va - base_va);
-      *packet++ = S_0287F0_SOURCE_SELECT(indexed ? V_0287F0_DI_SRC_SEL_DMA
-                                                 : V_0287F0_DI_SRC_SEL_AUTO_INDEX);
-
-      terakan_gfx_command_writer_emit_done(command_writer, packet);
-
-      /* What the device took from the buffer is in the registers now. */
-      terakan_hw_config_shared_draw_after_indirect(&command_writer->hw_config_shared);
-      terakan_hw_config_draw_invalidate_vgt_index_offset(&command_writer->hw_config_draw);
-      terakan_resinfo_constants_renew_vertex(&command_writer->resinfo_constants_state);
    }
 }
 

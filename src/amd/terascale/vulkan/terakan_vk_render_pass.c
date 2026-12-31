@@ -35,14 +35,60 @@
 #include <assert.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <strings.h>
+
+void
+terakan_vk_command_buffer_bind_view(struct terakan_vk_command_buffer * const command_buffer,
+                                    unsigned const view)
+{
+   struct terakan_gfx_command_writer * const command_writer =
+      command_buffer->core.command_writer.gfx;
+   struct terakan_app_config_draw * const config = &command_writer->app_config_draw;
+
+   u_foreach_bit (color_attachment_index, command_buffer->multiview_.color_attachments) {
+      struct terakan_color_descriptor color =
+         command_buffer->multiview_.colors[color_attachment_index];
+      uint32_t const slice = G_028C6C_SLICE_START(color.view) + view;
+      color.view = (color.view & C_028C6C_SLICE_START & C_028C6C_SLICE_MAX) |
+                   S_028C6C_SLICE_START(slice) | S_028C6C_SLICE_MAX(slice);
+      terakan_app_config_draw_set_cb_color_rtv(
+         config, color_attachment_index,
+         command_buffer->multiview_.color_bos[color_attachment_index], &color,
+         command_buffer->multiview_.color_metas[color_attachment_index]);
+   }
+
+   if (command_buffer->multiview_.depth_stencil_bo != NULL) {
+      struct terakan_depth_stencil_descriptor depth_stencil =
+         command_buffer->multiview_.depth_stencil;
+      uint32_t const slice = G_028008_SLICE_START(depth_stencil.view) + view;
+      depth_stencil.view = (depth_stencil.view & C_028008_SLICE_START & C_028008_SLICE_MAX) |
+                           S_028008_SLICE_START(slice) | S_028008_SLICE_MAX(slice);
+      terakan_app_config_draw_set_db_depth_stencil_buffer(
+         config, command_buffer->multiview_.depth_stencil_bo, &depth_stencil);
+   }
+
+   terakan_resinfo_constants_set_view_index(&command_writer->resinfo_constants_state, view);
+}
 
 VKAPI_ATTR void VKAPI_CALL
 terakan_vk_CmdBeginRendering(VkCommandBuffer const commandBuffer,
                              VkRenderingInfo const * const pRenderingInfo)
 {
+   struct terakan_vk_command_buffer * const vk_command_buffer =
+      terakan_vk_command_buffer_from_handle(commandBuffer);
    struct terakan_gfx_command_writer * const command_writer =
-      terakan_vk_command_buffer_from_handle(commandBuffer)->core.command_writer.gfx;
+      vk_command_buffer->core.command_writer.gfx;
    struct terakan_app_config_draw * const config = &command_writer->app_config_draw;
+
+   /* With views, what is drawn goes to the layer of each view of the mask in turn, and the layer
+    * count given is not used ("layerCount" is 0 then): the layers needed are those up to the
+    * last view.
+    */
+   uint32_t view_mask = pRenderingInfo->viewMask;
+   vk_command_buffer->multiview_.view_mask = 0;
+   vk_command_buffer->multiview_.binding_views = false;
+   vk_command_buffer->multiview_.color_attachments = 0;
+   vk_command_buffer->multiview_.depth_stencil_bo = NULL;
 
    VkSampleCountFlagBits db_eqaa_ps_iter_least_fragments_r9xx = VK_SAMPLE_COUNT_16_BIT;
 
@@ -54,7 +100,9 @@ terakan_vk_CmdBeginRendering(VkCommandBuffer const commandBuffer,
    uint16_t render_area_upper_bound[2] = {TERAKAN_IMAGE_MAX_WIDTH_HEIGHT,
                                           TERAKAN_IMAGE_MAX_WIDTH_HEIGHT};
    uint32_t layer_count_minus_1 =
-      CLAMP(pRenderingInfo->layerCount, (uint32_t)1, (uint32_t)TERAKAN_IMAGE_MAX_TARGET_SLICES) - 1;
+      CLAMP(view_mask != 0 ? util_last_bit(view_mask) : pRenderingInfo->layerCount, (uint32_t)1,
+            (uint32_t)TERAKAN_IMAGE_MAX_TARGET_SLICES) -
+      1;
 
    uint8_t color_attachments_bound = 0b0;
    uint32_t const color_attachment_count =
@@ -145,6 +193,8 @@ terakan_vk_CmdBeginRendering(VkCommandBuffer const commandBuffer,
 
          terakan_app_config_draw_set_db_depth_stencil_buffer(
             config, depth_stencil_attachment_view->bo, &depth_stencil_attachment_descriptor);
+         vk_command_buffer->multiview_.depth_stencil_bo = depth_stencil_attachment_view->bo;
+         vk_command_buffer->multiview_.depth_stencil = depth_stencil_attachment_descriptor;
 
          VkClearAttachment depth_stencil_attachment_clear = {};
          if (depth_bound &&
@@ -185,6 +235,10 @@ terakan_vk_CmdBeginRendering(VkCommandBuffer const commandBuffer,
       terakan_app_config_draw_set_cb_color_rtv(
          config, color_attachment_index, color_attachment_view->bo, &color_attachment_descriptor,
          &color_attachment_view->color_meta);
+      vk_command_buffer->multiview_.color_bos[color_attachment_index] = color_attachment_view->bo;
+      vk_command_buffer->multiview_.colors[color_attachment_index] = color_attachment_descriptor;
+      vk_command_buffer->multiview_.color_metas[color_attachment_index] =
+         &color_attachment_view->color_meta;
 
       if (color_attachment->loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR) {
          assert(clear_attachment_count < ARRAY_SIZE(clear_attachments));
@@ -201,9 +255,24 @@ terakan_vk_CmdBeginRendering(VkCommandBuffer const commandBuffer,
       terakan_app_config_draw_set_cb_color_rtv(config, color_attachment_index, NULL, NULL, NULL);
    }
 
-   /* What `vkCmdEndRendering` is to resolve (not when this instance is only suspended there). */
-   struct terakan_vk_command_buffer * const vk_command_buffer =
-      terakan_vk_command_buffer_from_handle(commandBuffer);
+   if (view_mask != 0) {
+      /* #MemoryIntegrity: only the views that all the attachments have a layer for; the first
+       * layer if that leaves none.
+       */
+      view_mask &= BITFIELD_MASK(layer_count_minus_1 + 1);
+      if (unlikely(view_mask == 0)) {
+         view_mask = 0b1;
+      }
+      vk_command_buffer->multiview_.view_mask = view_mask;
+      vk_command_buffer->multiview_.color_attachments = color_attachments_bound;
+      /* For what is done before the first draw (the views are bound for each draw again). */
+      terakan_vk_command_buffer_bind_view(vk_command_buffer, (unsigned)ffs((int)view_mask) - 1);
+   }
+
+   /* What `vkCmdEndRendering` is to resolve (not when this instance is only suspended there).
+    * TODO: With views, only the layers of the views of the mask (all up to the last view's are
+    * resolved now).
+    */
    vk_command_buffer->color_resolve_.attachments = 0;
    vk_command_buffer->color_resolve_.sample_zero_attachments = 0;
    vk_command_buffer->color_resolve_.area = pRenderingInfo->renderArea;
@@ -242,7 +311,8 @@ terakan_vk_CmdBeginRendering(VkCommandBuffer const commandBuffer,
                   .extent = {.width = render_area.bounds[1][0] - render_area.bounds[0][0],
                              .height = render_area.bounds[1][1] - render_area.bounds[0][1]}},
          .baseArrayLayer = 0,
-         .layerCount = layer_count_minus_1 + 1,
+         /* With views, `vkCmdClearAttachments` clears the layer of each one itself. */
+         .layerCount = view_mask != 0 ? 1 : layer_count_minus_1 + 1,
       };
       terakan_vk_CmdClearAttachments(commandBuffer, clear_attachment_count, clear_attachments, 1,
                                      &clear_rect);
@@ -256,6 +326,11 @@ terakan_vk_CmdEndRendering(UNUSED VkCommandBuffer const commandBuffer)
       terakan_vk_command_buffer_from_handle(commandBuffer);
    struct terakan_app_config_draw * const config =
       &vk_command_buffer->core.command_writer.gfx->app_config_draw;
+   vk_command_buffer->multiview_.view_mask = 0;
+   vk_command_buffer->multiview_.color_attachments = 0;
+   vk_command_buffer->multiview_.depth_stencil_bo = NULL;
+   terakan_resinfo_constants_set_view_index(
+      &vk_command_buffer->core.command_writer.gfx->resinfo_constants_state, 0);
    terakan_app_config_draw_set_pa_vport_render_area(config, (struct terakan_screen_rect){});
    terakan_app_config_draw_set_db_depth_stencil_buffer(config, NULL, NULL);
    for (unsigned color_attachment_index = 0;

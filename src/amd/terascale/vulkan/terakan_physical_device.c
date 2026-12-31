@@ -747,6 +747,16 @@ terakan_physical_device_get_capabilities(
    properties_out->provokingVertexModePerPipeline = VK_TRUE;
    properties_out->transformFeedbackPreservesTriangleFanProvokingVertex = VK_TRUE;
 
+   /* VK_KHR_multiview (#54, Vulkan 1.1): each view is a draw of its own to its layer
+    * (`terakan_vk_command_buffer_bind_view`), so nothing limits the instance index.
+    * TODO: Queries in a render pass instance with views (the queries after the first one aren't
+    * made available yet), and resolving only the views' layers.
+    */
+   extensions_out->KHR_multiview = true;
+   features_out->multiview = true;
+   properties_out->maxMultiviewViewCount = 6;
+   properties_out->maxMultiviewInstanceIndex = INT32_MAX;
+
    /* VK_EXT_host_query_reset (#262, Vulkan 1.2). */
    extensions_out->EXT_host_query_reset = true;
    features_out->hostQueryReset = true;

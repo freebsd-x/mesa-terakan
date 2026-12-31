@@ -520,8 +520,25 @@ terakan_vk_CmdClearAttachments(VkCommandBuffer const commandBuffer, uint32_t con
     * targets at once instead of performing one draw per color attachment.
     */
 
+   /* In a render pass instance with views, the clear is of each view's layer (the rectangles are
+    * of "layer 0" there), with the attachments bound as that view has them.
+    */
+   struct terakan_vk_command_buffer * const vk_command_buffer =
+      terakan_vk_command_buffer_from_handle(commandBuffer);
+   if (vk_command_buffer->multiview_.view_mask != 0 &&
+       !vk_command_buffer->multiview_.binding_views) {
+      vk_command_buffer->multiview_.binding_views = true;
+      u_foreach_bit (view, vk_command_buffer->multiview_.view_mask) {
+         terakan_vk_command_buffer_bind_view(vk_command_buffer, view);
+         terakan_vk_CmdClearAttachments(commandBuffer, attachmentCount, pAttachments, rectCount,
+                                        pRects);
+      }
+      vk_command_buffer->multiview_.binding_views = false;
+      return;
+   }
+
    struct terakan_gfx_command_writer * const command_writer =
-      terakan_vk_command_buffer_from_handle(commandBuffer)->core.command_writer.gfx;
+      vk_command_buffer->core.command_writer.gfx;
 
    VkClearDepthStencilValue depth_stencil_clear_value = {};
    VkImageAspectFlags depth_stencil_clear_aspects = 0;

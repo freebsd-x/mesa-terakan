@@ -25,6 +25,7 @@
 #define TERAKAN_VK_COMMAND_BUFFER_H
 
 #include "terakan_command_buffer.h"
+#include "terakan_descriptor.h"
 
 #include "util/bitset.h"
 #include "vk_command_buffer.h"
@@ -70,11 +71,33 @@ struct terakan_vk_command_buffer {
       uint32_t layer_count;
    } color_resolve_;
 
+   /* Multiview: the render pass instance's views (0 if it has none), and its attachments as
+    * `vkCmdBeginRendering` bound them, their first layer being view 0. Each view is drawn by
+    * itself, into its own layer: see `terakan_vk_command_buffer_bind_view`.
+    */
+   struct {
+      uint32_t view_mask;
+      bool binding_views;
+      uint8_t color_attachments;
+      struct terakan_bo const * color_bos[TERAKAN_VK_COMMAND_BUFFER_MAX_COLOR_RESOLVES];
+      struct terakan_color_descriptor colors[TERAKAN_VK_COMMAND_BUFFER_MAX_COLOR_RESOLVES];
+      struct terakan_color_meta_descriptor const *
+         color_metas[TERAKAN_VK_COMMAND_BUFFER_MAX_COLOR_RESOLVES];
+      struct terakan_bo const * depth_stencil_bo;
+      struct terakan_depth_stencil_descriptor depth_stencil;
+   } multiview_;
+
    struct terakan_command_buffer core;
 };
 
 VK_DEFINE_HANDLE_CASTS(terakan_vk_command_buffer, vk.base, VkCommandBuffer,
                        VK_OBJECT_TYPE_COMMAND_BUFFER)
+
+/* In a render pass instance with views: has the attachments be the one layer of each that is the
+ * view's, and shaders that read `gl_ViewIndex` be given it, for what is drawn next.
+ */
+void terakan_vk_command_buffer_bind_view(struct terakan_vk_command_buffer * command_buffer,
+                                         unsigned view);
 
 extern struct vk_command_buffer_ops const terakan_vk_command_buffer_ops;
 
