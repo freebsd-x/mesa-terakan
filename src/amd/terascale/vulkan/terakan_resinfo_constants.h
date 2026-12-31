@@ -41,6 +41,12 @@ extern "C" {
 #endif
 
 struct terakan_resinfo_constants_usage {
+   /* Not 0 if the vertex shader reads the base instance (`gl_InstanceIndex` is the 0-based
+    * instance index, which is what the hardware gives, plus it). It is then constant dword 0, and
+    * the constants below come after it.
+    */
+   uint32_t base_instance;
+
    /* Constant dword indices are counts of bits in `cube_elements_or_buffer_size_for_mutable_srvs`
     * set prior to the bit for the given index of the SRV in the mutable SRV range.
     */
@@ -66,10 +72,13 @@ struct terakan_resinfo_constants_state {
 
    uint8_t up_to_date_bound_to_stages_;
 
+   /* Of the draw being made, for vertex shaders with `base_instance` in their usage. */
+   uint32_t base_instance_;
+
    struct terakan_resinfo_constants_state_stage stages_[MESA_SHADER_COMPUTE + 1];
 
    uint32_t written_constants_[MESA_SHADER_COMPUTE + 1]
-                              [TERAKAN_SRV_RANGE_MUTABLE_MAX_COUNT_NON_PIXEL_OR_PIXEL];
+                              [1 + TERAKAN_SRV_RANGE_MUTABLE_MAX_COUNT_NON_PIXEL_OR_PIXEL];
 };
 
 /* Pass a NULL usage to disable the resource info constants for the stage completely. */
@@ -93,6 +102,13 @@ terakan_resinfo_constants_set_unbound_to_stage(struct terakan_resinfo_constants_
                                                mesa_shader_stage const stage)
 {
    state->up_to_date_bound_to_stages_ &= ~BITFIELD_BIT(stage);
+}
+
+static inline void
+terakan_resinfo_constants_set_base_instance(struct terakan_resinfo_constants_state * const state,
+                                            uint32_t const base_instance)
+{
+   state->base_instance_ = base_instance;
 }
 
 struct terakan_gfx_command_writer;

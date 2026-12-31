@@ -44,8 +44,12 @@ terakan_resinfo_constants_apply(struct terakan_gfx_command_writer * const comman
                                               : BITFIELD_MASK(MESA_SHADER_FRAGMENT + 1))) {
       struct terakan_resinfo_constants_state_stage * const stage = &state->stages_[stage_index];
 
-      uint32_t constants[TERAKAN_SRV_RANGE_MUTABLE_MAX_COUNT_NON_PIXEL_OR_PIXEL];
+      uint32_t constants[1 + TERAKAN_SRV_RANGE_MUTABLE_MAX_COUNT_NON_PIXEL_OR_PIXEL];
       uint8_t constant_count = 0;
+
+      if (stage->usage.base_instance) {
+         constants[constant_count++] = state->base_instance_;
+      }
 
       uint8_t const stage_mutable_srv_count =
          terakan_srv_range_mutable_max_count((mesa_shader_stage)stage_index);
@@ -137,6 +141,8 @@ terakan_resinfo_constants_reset(struct terakan_resinfo_constants_state * const s
    state->stages_using_resinfo_constants_ = 0b0;
 
    state->up_to_date_bound_to_stages_ = 0b0;
+
+   state->base_instance_ = 0;
 
    memset(state->stages_, 0, sizeof(state->stages_));
 }

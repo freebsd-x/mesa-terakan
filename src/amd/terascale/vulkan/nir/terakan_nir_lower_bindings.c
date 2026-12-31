@@ -484,6 +484,12 @@ terakan_nir_gather_resinfo_constants_usage_cube_elements_or_buffer_size_instr(
 {
    struct terakan_nir_gather_resinfo_constants_usage_state * const state = state_ptr;
 
+   if (instr->type == nir_instr_type_intrinsic &&
+       nir_instr_as_intrinsic(instr)->intrinsic == nir_intrinsic_load_base_instance) {
+      state->resinfo_constants_usage->base_instance = 1;
+      return true;
+   }
+
    nir_src * binding_src = NULL;
    terakan_nir_get_pipeline_layout_binding_function get_binding_function = NULL;
 
@@ -846,7 +852,7 @@ terakan_nir_load_resinfo_constants_cube_elements_or_buffer_size(
    BITSET_WORD const * const cube_elements_or_buffer_size_for_mutable_srvs =
       state->resinfo_constants_usage->cube_elements_or_buffer_size_for_mutable_srvs;
    assert(BITSET_TEST(cube_elements_or_buffer_size_for_mutable_srvs, mutable_srv_index_base));
-   uint8_t constant_dword_index = 0;
+   uint8_t constant_dword_index = state->resinfo_constants_usage->base_instance ? 1 : 0;
    unsigned preceding_mutable_srv_index;
    BITSET_FOREACH_SET (preceding_mutable_srv_index, cube_elements_or_buffer_size_for_mutable_srvs,
                        mutable_srv_index_base) {
@@ -1933,6 +1939,19 @@ terakan_nir_lower_bindings_instr(nir_builder * const builder, nir_instr * const 
          return true;
       case nir_intrinsic_load_push_constant:
          terakan_nir_lower_bindings_instr_load_push_constant(builder, intrinsic, state);
+         return true;
+      case nir_intrinsic_load_base_instance:
+         /* The hardware's instance index starts at 0 whatever the draw's first instance is: the
+          * first instance is given as constant dword 0 (`terakan_resinfo_constants_usage`).
+          */
+         assert(state->resinfo_constants_usage->base_instance);
+         BITSET_SET(state->sqk_usage_accum->srvs, TERAKAN_SRV_RANGE_RESINFO_CONSTANTS);
+         nir_def_replace(&intrinsic->def,
+                         nir_load_buffer_resource_r600(
+                            builder, 1, 32, nir_imm_zero(builder, 1, 32),
+                            nir_imm_zero(builder, 1, 32), .access = ACCESS_CAN_REORDER,
+                            .binding = TERAKAN_SRV_RANGE_RESINFO_CONSTANTS, .base = 0,
+                            .format = PIPE_FORMAT_R32_UINT));
          return true;
       case nir_intrinsic_load_ubo:
          terakan_nir_lower_bindings_instr_load_ubo(builder, intrinsic, state);

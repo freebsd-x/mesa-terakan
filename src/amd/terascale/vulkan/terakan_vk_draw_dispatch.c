@@ -95,6 +95,9 @@ terakan_vk_draw_set_vertex_instance_offsets(struct terakan_gfx_command_writer * 
    /* The instance offset is not needed by internal draws, modify `hw_config` directly. */
    terakan_hw_config_shared_sq_vtx_start_inst_loc(&command_writer->hw_config_shared,
                                                   instance_offset);
+   /* For `gl_InstanceIndex`. */
+   terakan_resinfo_constants_set_base_instance(&command_writer->resinfo_constants_state,
+                                               instance_offset);
 }
 
 static void
