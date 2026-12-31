@@ -112,6 +112,7 @@ libterakan_files = files(
   'terakan_vk_device_memory.c',
   'terakan_vk_device_memory.h',
   'terakan_vk_draw_dispatch.c',
+  'terakan_vk_event.c',
   'terakan_vk_format.c',
   'terakan_vk_format.h',
   'terakan_vk_image.c',
