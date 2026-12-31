@@ -1,0 +1,21 @@
+#version 450
+layout(local_size_x = 4) in;
+// 12 buffers only read (but not said to be), and the one written comes after them all.
+layout(set = 0, binding = 0) buffer In0 { uint v[]; } in0;
+layout(set = 0, binding = 1) buffer In1 { uint v[]; } in1;
+layout(set = 0, binding = 2) buffer In2 { uint v[]; } in2;
+layout(set = 0, binding = 3) buffer In3 { uint v[]; } in3;
+layout(set = 0, binding = 4) buffer In4 { uint v[]; } in4;
+layout(set = 0, binding = 5) buffer In5 { uint v[]; } in5;
+layout(set = 0, binding = 6) buffer In6 { uint v[]; } in6;
+layout(set = 0, binding = 7) buffer In7 { uint v[]; } in7;
+layout(set = 0, binding = 8) buffer In8 { uint v[]; } in8;
+layout(set = 0, binding = 9) buffer In9 { uint v[]; } in9;
+layout(set = 0, binding = 10) buffer In10 { uint v[]; } in10;
+layout(set = 0, binding = 11) buffer In11 { uint v[]; } in11;
+layout(set = 0, binding = 12) buffer Out { uint v[]; } out_;
+void main() {
+   uint before = atomicAdd(out_.v[8], 1u);
+   out_.v[gl_LocalInvocationIndex] = in0.v[gl_LocalInvocationIndex] + in1.v[gl_LocalInvocationIndex] + in2.v[gl_LocalInvocationIndex] + in3.v[gl_LocalInvocationIndex] + in4.v[gl_LocalInvocationIndex] + in5.v[gl_LocalInvocationIndex] + in6.v[gl_LocalInvocationIndex] + in7.v[gl_LocalInvocationIndex] + in8.v[gl_LocalInvocationIndex] + in9.v[gl_LocalInvocationIndex] + in10.v[gl_LocalInvocationIndex] + in11.v[gl_LocalInvocationIndex];
+   out_.v[4u + gl_LocalInvocationIndex] = 200u + before;
+}

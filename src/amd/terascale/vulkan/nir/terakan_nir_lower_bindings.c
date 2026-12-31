@@ -626,6 +626,13 @@ struct terakan_nir_gather_uav_usage_state {
 
    struct terakan_nir_get_pipeline_layout_binding_functions const * get_binding_functions;
    void const * get_binding_functions_data;
+
+   /* Writes are gathered first, and then loads needing coherence with them may use what's left, so
+    * that a load can never take the UAV slot of a write (which would be dropped without one).
+    */
+   bool gathering_loads;
+   unsigned uav_slots_left_for_loads;
+   BITSET_DECLARE(written_mutable_srvs, TERAKAN_SRV_RANGE_MUTABLE_MAX_COUNT_NON_PIXEL_OR_PIXEL);
 };
 
 static bool
@@ -678,6 +685,12 @@ terakan_nir_gather_uav_usage_resource_instr(nir_builder * const builder, nir_ins
    nir_intrinsic_instr * const intrinsic = nir_instr_as_intrinsic(instr);
 
    struct terakan_nir_gather_uav_usage_state * const state = state_ptr;
+
+   bool const is_load = intrinsic->intrinsic == nir_intrinsic_load_ssbo ||
+                        intrinsic->intrinsic == nir_intrinsic_bindless_image_load;
+   if (is_load != state->gathering_loads) {
+      return false;
+   }
 
    unsigned binding_src_index = 0;
 
@@ -755,6 +768,26 @@ terakan_nir_gather_uav_usage_resource_instr(nir_builder * const builder, nir_ins
       return true;
    }
 
+   if (is_load) {
+      /* SPIR-V memory object declarations are assumed not to alias unless decorated as `Aliased`
+       * (those not so decorated have `ACCESS_RESTRICT`, on the variable), so for most, only what's
+       * written via the same binding matters.
+       */
+      nir_variable const * const variable = nir_get_binding_variable(builder->shader, binding);
+      bool coherence_needed = variable == NULL || !(variable->data.access & ACCESS_RESTRICT);
+      unsigned slots_needed = 0;
+      for (unsigned i = 0; i < mutable_srv_binding.array_size; ++i) {
+         unsigned const mutable_srv_index = mutable_srv_binding.base + i;
+         coherence_needed |= BITSET_TEST(state->written_mutable_srvs, mutable_srv_index);
+         slots_needed += !BITSET_TEST(state->uav_usage->usage.uavs_for_mutable_srvs_needed,
+                                      mutable_srv_index);
+      }
+      if (!coherence_needed || slots_needed > state->uav_slots_left_for_loads) {
+         return true;
+      }
+      state->uav_slots_left_for_loads -= slots_needed;
+   }
+
    BITSET_SET_RANGE(state->uav_usage->usage.uavs_for_mutable_srvs_needed, mutable_srv_binding.base,
                     mutable_srv_binding.base + (mutable_srv_binding.array_size - (uint8_t)1));
 
@@ -784,6 +817,12 @@ terakan_nir_gather_uav_usage(
    if (!uav_usage_out->any_buffer_written && !uav_usage_out->any_image_written) {
       return progress;
    }
+   /* TODO: Cacheless writes in fragment shaders haven't been tried with discarded and helper pixels,
+    * writes out of bounds, and color targets bound at the same time.
+    */
+   if (nir->info.stage != MESA_SHADER_COMPUTE && uav_usage_out->any_buffer_written) {
+      uav_usage_out->any_buffer_written_via_cb_cache = true;
+   }
 
    progress |= nir_shader_instructions_pass(nir, terakan_nir_gather_uav_usage_resource_instr,
                                             nir_metadata_control_flow, &state);
@@ -803,6 +842,14 @@ terakan_nir_gather_uav_usage(
       }
       BITSET_CLEAR_RANGE(uav_usage_out->usage.uavs_for_mutable_srvs_needed,
                          valid_uav_mutable_srvs_end, stage_mutable_srv_count - 1u);
+      state.uav_slots_left_for_loads = TERAKAN_COLOR_HW_RTV_AND_UAV_COUNT - cb_color_used_count;
+   }
+
+   if (uav_usage_out->any_buffer_written_via_cb_cache || uav_usage_out->any_image_written) {
+      BITSET_COPY(state.written_mutable_srvs, uav_usage_out->usage.uavs_for_mutable_srvs_needed);
+      state.gathering_loads = true;
+      progress |= nir_shader_instructions_pass(nir, terakan_nir_gather_uav_usage_resource_instr,
+                                               nir_metadata_control_flow, &state);
    }
 
    return progress;

@@ -12,3 +12,5 @@ atomics
 nocard/nocard.so
 mixed
 images
+many
+*.core

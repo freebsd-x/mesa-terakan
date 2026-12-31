@@ -154,7 +154,7 @@ struct terakan_nir_shader_uav_usage {
    bool any_image_written;
 
    /* Some buffer writes can be done only through the color buffer cache (atomics, format conversion,
-    * and on R8xx, writes smaller than a dword). If there are none, the stores bypass it, and are
+    * on R8xx, writes smaller than a dword, and for now, all in fragment shaders). If there are none, the stores bypass it, and are
     * thus visible to uncached vertex fetches once acknowledged.
     */
    bool any_buffer_written_via_cb_cache;
