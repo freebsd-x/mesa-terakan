@@ -1,0 +1,22 @@
+#version 450
+layout(local_size_x = 4) in;
+layout(set = 0, binding = 0) buffer Out { uint v[]; } out_;
+layout(push_constant) uniform Slot { uint slot; } slot_;
+// v[16] counts up from 0. In 4 words each: its own write read back; its neighbour's write, read
+// after a barrier; two counts in a row; the count as an ordinary read sees it after a barrier.
+void main() {
+   uint i = gl_LocalInvocationIndex;
+   uint at = 4u * i;
+   out_.v[at + slot_.slot] = 100u + i;
+   uint first = atomicAdd(out_.v[16u + slot_.slot], 1u);
+   uint own = out_.v[at];
+   memoryBarrierBuffer(); barrier();
+   uint neighbour = out_.v[4u * (i ^ 1u) + slot_.slot];
+   uint second = atomicAdd(out_.v[16u + slot_.slot], 1u);
+   memoryBarrierBuffer(); barrier();
+   uint count = out_.v[16];
+   out_.v[at] = own;
+   out_.v[at + 1u] = neighbour;
+   out_.v[at + 2u] = first * 100u + second;
+   out_.v[at + 3u] = count;
+}

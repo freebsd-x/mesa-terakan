@@ -692,13 +692,23 @@ terakan_nir_gather_uav_usage_resource_instr(nir_builder * const builder, nir_ins
       get_binding_function = state->get_binding_functions->storage_buffer;
       break;
 
+   case nir_intrinsic_load_ssbo:
+      if ((nir_intrinsic_access(intrinsic) & ACCESS_NON_WRITEABLE) ||
+          !state->uav_usage->any_buffer_written_via_cb_cache) {
+         return false;
+      }
+      get_binding_function = state->get_binding_functions->storage_buffer;
+      break;
+
    case nir_intrinsic_bindless_image_load:
       if (nir_intrinsic_access(intrinsic) & ACCESS_NON_WRITEABLE) {
          return false;
       }
       if (nir_intrinsic_image_dim(intrinsic) == GLSL_SAMPLER_DIM_BUF) {
-         /* Buffers are always read via vertex fetch. */
-         return false;
+         /* Buffers are read via vertex fetch unless writes may be in the CB cache. */
+         if (!state->uav_usage->any_buffer_written_via_cb_cache) {
+            return false;
+         }
       } else {
          if (!state->uav_usage->any_image_written) {
             return false;
@@ -1007,6 +1017,46 @@ terakan_nir_buffer_uav_coord(nir_builder * const builder, nir_def * coord, uint8
    coord = nir_iadd_nuw(builder, coord, alignment_offset);
 
    return coord;
+}
+
+/* Loads via the CB cache, for coherence with the writes that can't bypass it. */
+static nir_def *
+terakan_nir_load_raw_buffer_uav(nir_builder * const builder, unsigned const num_components,
+                                unsigned const bit_size, enum gl_access_qualifier const access,
+                                uint8_t const uav_base, uint8_t const uav_array_size,
+                                nir_def * const uav_array_index, nir_def * const byte_offset,
+                                struct terakan_nir_lower_bindings_state * const state)
+{
+   assert(bit_size == 8 || bit_size == 16 || bit_size == 32);
+   assert(num_components <= NIR_MAX_VEC_COMPONENTS);
+
+   nir_def * const undef = nir_undef(builder, 1, 32);
+   nir_def * const immed_coord =
+      terakan_nir_uav_immed_coord(builder, &state->physical_device->chip_info);
+   uint8_t const immed_srv_base =
+      terakan_nir_use_uav_immediate_srvs(builder, uav_base, uav_array_size, state);
+
+   nir_def * components[NIR_MAX_VEC_COMPONENTS];
+   for (unsigned i = 0; i < num_components; ++i) {
+      nir_def * const byte_address = terakan_nir_buffer_uav_coord(
+         builder, nir_iadd_imm(builder, byte_offset, i * (bit_size / 8u)), uav_base,
+         uav_array_index, (access & ACCESS_INCLUDE_HELPERS) != 0, state);
+      nir_def * component = nir_uav_returning_instr_r600(
+         builder, 1, uav_array_index, nir_ushr_imm(builder, byte_address, 2), undef, undef,
+         immed_coord, .uav_op_r600 = V_RAT_INST_NOP_RTN, .access = access, .binding = uav_base,
+         .uav_return_binding_r600 = immed_srv_base, .mega_fetch_count_r600 = sizeof(uint32_t));
+      if (bit_size < 32) {
+         nir_def * byte_in_dword = nir_iand_imm(builder, byte_address, 3);
+#if UTIL_ARCH_BIG_ENDIAN
+         byte_in_dword = nir_ixor_imm(builder, byte_in_dword, 4u - bit_size / 8u);
+#endif
+         component = nir_u2uN(
+            builder, nir_ushr(builder, component, nir_ishl_imm(builder, byte_in_dword, 3)),
+            bit_size);
+      }
+      components[i] = component;
+   }
+   return nir_vec(builder, components, num_components);
 }
 
 static nir_def *
@@ -1401,6 +1451,22 @@ terakan_nir_lower_bindings_instr_load_ssbo(nir_builder * const builder,
       access |= ACCESS_CAN_REORDER;
    }
 
+   uint8_t const uav_base =
+      invocation_scope_coherent && state->uav_usage.any_buffer_written_via_cb_cache
+         ? terakan_nir_get_mutable_srv_range_uav_base(mutable_srv_binding.base,
+                                                      mutable_srv_binding.array_size,
+                                                      &state->uav_usage, builder->shader->info.stage)
+         : TERAKAN_NIR_BINDING_BASE_INVALID;
+   if (uav_base != TERAKAN_NIR_BINDING_BASE_INVALID) {
+      nir_def_replace(&intrinsic->def,
+                      terakan_nir_load_raw_buffer_uav(
+                         builder, intrinsic->num_components, intrinsic->def.bit_size, access,
+                         uav_base, mutable_srv_binding.array_size,
+                         nir_mov_scalar(builder, mutable_srv_binding.array_index_opt),
+                         intrinsic->src[1].ssa, state));
+      return;
+   }
+
    uint8_t const first_srv_index = TERAKAN_SRV_RANGE_MUTABLE_BASE + mutable_srv_binding.base;
    uint8_t const last_srv_index = first_srv_index + (mutable_srv_binding.array_size - (uint8_t)1);
    BITSET_SET_RANGE(state->sqk_usage_accum->srvs, first_srv_index, last_srv_index);
@@ -1502,9 +1568,6 @@ terakan_nir_lower_bindings_instr_store_ssbo(nir_builder * const builder,
 
    /* `ACCESS_COHERENT` here requests `MEM_RAT_CACHELESS`. The two paths must not be mixed within a
     * shader as they're not coherent with each other.
-    */
-   /* TODO: With writes via the CB cache in the shader, loads from written buffers need to be done
-    * using `NOP_RTN`, as vertex fetches, even uncached, don't see the contents of that cache.
     */
    enum gl_access_qualifier const store_access =
       state->uav_usage.any_buffer_written_via_cb_cache ? (access & ~ACCESS_COHERENT)
@@ -1648,7 +1711,16 @@ terakan_nir_lower_bindings_instr_image_load(nir_builder * const builder,
 
    nir_def * const image_coord = intrinsic->src[1].ssa;
 
-   if (is_buffer) {
+   /* Vertex fetches, even uncached, don't see the contents of the CB cache. */
+   uint8_t const uav_base =
+      invocation_scope_coherent &&
+            (!is_buffer || state->uav_usage.any_buffer_written_via_cb_cache)
+         ? terakan_nir_get_mutable_srv_range_uav_base(mutable_srv_binding.base,
+                                                      mutable_srv_binding.array_size,
+                                                      &state->uav_usage, builder->shader->info.stage)
+         : TERAKAN_NIR_BINDING_BASE_INVALID;
+
+   if (is_buffer && uav_base == TERAKAN_NIR_BINDING_BASE_INVALID) {
       BITSET_SET_RANGE(state->sqk_usage_accum->srvs, first_srv_index, last_srv_index);
       if (invocation_scope_coherent) {
          BITSET_SET_RANGE(state->sqk_usage_accum->srvs_uncached, first_srv_index, last_srv_index);
@@ -1661,12 +1733,6 @@ terakan_nir_lower_bindings_instr_image_load(nir_builder * const builder,
    }
 
    bool const image_is_array = nir_intrinsic_image_array(intrinsic);
-
-   uint8_t const uav_base = invocation_scope_coherent
-                               ? terakan_nir_get_mutable_srv_range_uav_base(
-                                    mutable_srv_binding.base, mutable_srv_binding.array_size,
-                                    &state->uav_usage, builder->shader->info.stage)
-                               : TERAKAN_NIR_BINDING_BASE_INVALID;
 
    if (uav_base == TERAKAN_NIR_BINDING_BASE_INVALID) {
       BITSET_SET_RANGE(state->sqk_usage_accum->srvs, first_srv_index, last_srv_index);
@@ -1690,12 +1756,18 @@ terakan_nir_lower_bindings_instr_image_load(nir_builder * const builder,
    nir_def_replace(
       &intrinsic->def,
       nir_uav_returning_instr_r600(
-         builder, 1, binding_array_index,
-         terakan_nir_image_uav_coord(builder, image_coord, dimensionality, image_is_array), undef,
-         undef, terakan_nir_uav_immed_coord(builder, &state->physical_device->chip_info),
+         builder, intrinsic->def.num_components, binding_array_index,
+         is_buffer ? terakan_nir_buffer_uav_coord(builder, nir_channel(builder, image_coord, 0),
+                                                  uav_base, binding_array_index,
+                                                  (access & ACCESS_INCLUDE_HELPERS) != 0, state)
+                   : terakan_nir_image_uav_coord(builder, image_coord, dimensionality,
+                                                 image_is_array),
+         undef, undef, terakan_nir_uav_immed_coord(builder, &state->physical_device->chip_info),
          .uav_op_r600 = V_RAT_INST_NOP_RTN, .access = access, .binding = uav_base,
          .uav_return_binding_r600 = terakan_nir_use_uav_immediate_srvs(
-               builder, uav_base, mutable_srv_binding.array_size, state)));
+               builder, uav_base, mutable_srv_binding.array_size, state),
+         /* The format is not known, up to 4 dwords. */
+         .mega_fetch_count_r600 = 4 * sizeof(uint32_t)));
 }
 
 static void
