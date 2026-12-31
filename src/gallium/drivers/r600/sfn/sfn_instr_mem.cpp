@@ -738,7 +738,11 @@ RatInstr::emit_uav_instr(nir_intrinsic_instr *intrin, Shader& shader)
       uav_offset = vf.src(intrin->src[0], 0)->as_register();
    }
 
-   auto uav_instr = new RatInstr(cf_mem_rat,
+   /* Raw stores marked as coherent bypass the CB cache, so that uncached fetches see them. */
+   bool const cacheless = (nir_intrinsic_access(intrin) & ACCESS_COHERENT) &&
+                          (op == ERatOp::STORE_RAW || op == ERatOp::STORE_DWORD);
+
+   auto uav_instr = new RatInstr(cacheless ? cf_mem_rat_cacheless : cf_mem_rat,
                                  static_cast<ERatOp>(nir_intrinsic_uav_op_r600(intrin)),
                                  value,
                                  coord,

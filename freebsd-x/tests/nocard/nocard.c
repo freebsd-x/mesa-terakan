@@ -75,6 +75,21 @@ int drmCommandWriteRead(int fd, unsigned long command, void * data, unsigned lon
       m->addr_ptr = (__u64)bos[m->handle].at;
       return 0;
    }
+   case DRM_RADEON_CS: {
+      /* NOCARD_CS=1: the packets' dwords are printed. */
+      struct drm_radeon_cs const * const cs = data;
+      __u64 const * const chunks = (__u64 const *)(uintptr_t)cs->chunks;
+      if (getenv("NOCARD_CS") == NULL) return 0;
+      for (__u32 c = 0; c < cs->num_chunks; ++c) {
+         struct drm_radeon_cs_chunk const * const chunk = (void const *)(uintptr_t)chunks[c];
+         if (chunk->chunk_id != RADEON_CHUNK_ID_IB) continue;
+         __u32 const * const dw = (void const *)(uintptr_t)chunk->chunk_data;
+         printf("IB %u:", chunk->length_dw);
+         for (__u32 i = 0; i < chunk->length_dw; ++i) printf(" %08x", dw[i]);
+         printf("\n");
+      }
+      return 0;
+   }
    default:
       return 0;
    }

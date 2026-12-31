@@ -181,7 +181,7 @@ terakan_queue_get_graphics_signal_indirect_buffer(
          S_0085F0_CB6_DEST_BASE_ENA(1) | S_0085F0_CB7_DEST_BASE_ENA(1) |
          S_0085F0_CB8_DEST_BASE_ENA(1) | S_0085F0_CB9_DEST_BASE_ENA(1) |
          S_0085F0_CB10_DEST_BASE_ENA(1) | S_0085F0_CB11_DEST_BASE_ENA(1);
-      cp_coher_cntl |= S_0085F0_CB_ACTION_ENA(1);
+      cp_coher_cntl |= S_0085F0_CB_ACTION_ENA(1) | S_0085F0_SMX_ACTION_ENA(1);
    }
    if (flush_rtv) {
       cp_coher_cntl_cb_db_dest_base_ena |=
