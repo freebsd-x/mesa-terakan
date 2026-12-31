@@ -1,5 +1,8 @@
 /* Tries vkCmdDrawIndirect on the card: the draws of instances.c, their numbers read by the card
- * from a buffer, and one more whose instance count is 0 and which must draw nothing.
+ * from a buffer, and one more whose instance count is 0 and which must draw nothing. Each draw has
+ * a green of its own (a push constant), so every pixel says which draw made it; and a plain draw
+ * comes first, with a first instance (7) that an indirect draw going by what is left over, not by
+ * its buffer, would show.
  *   glslangValidator -V --vn vert_code -o instances_vert.h instances.vert   (and frag)
  *   cc -o indirect indirect.c -I/usr/local/include -L/usr/local/lib -lvulkan
  */
@@ -8,7 +11,7 @@
 #include <string.h>
 #include <vulkan/vulkan.h>
 #include "instances_vert.h"
-#include "instances_frag.h"
+#include "indirect_frag.h"
 
 #define MUST(call) do { VkResult r_ = (call); if (r_ != VK_SUCCESS) { printf("FAIL  %s = %d\n", #call, r_); return 2; } } while (0)
 enum { W = 8 };
@@ -101,7 +104,8 @@ int main(void)
    void * draws_mapping;
    MUST(vkMapMemory(device, draws_memory, 0, sizeof(draws), 0, &draws_mapping));
    memcpy(draws_mapping, draws, sizeof(draws));
-   VkPipelineLayoutCreateInfo const pli = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+   VkPushConstantRange const range = {VK_SHADER_STAGE_FRAGMENT_BIT, 0, 4};
+   VkPipelineLayoutCreateInfo const pli = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .pushConstantRangeCount = 1, .pPushConstantRanges = &range};
    VkPipelineLayout layout;
    MUST(vkCreatePipelineLayout(device, &pli, NULL, &layout));
    VkPipelineShaderStageCreateInfo const stages[2] = {
@@ -132,10 +136,15 @@ int main(void)
    VkRenderPassBeginInfo const rbi = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .renderPass = pass, .framebuffer = framebuffer, .renderArea = scissor, .clearValueCount = 1, .pClearValues = &clear};
    vkCmdBeginRenderPass(cb, &rbi, VK_SUBPASS_CONTENTS_INLINE);
    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
-   /* (A vkCmdDraw of no vertices was here, to leave another first instance behind: the card's 3D
-    * engine hung, twice in two runs, and the kernel driver reset it. Not looked into yet.)
-    */
-   for (uint32_t i = 0; i < 4; ++i) vkCmdDrawIndirect(cb, draws_buffer, 16 * i, 1, 16);
+   float green;
+#define GREEN(value) do { green = (value) / 255.0f; vkCmdPushConstants(cb, layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, 4, &green); } while (0)
+   GREEN(10);
+   vkCmdDraw(cb, 6, 1, 0, 7);    /* instance 7 */
+   for (uint32_t i = 0; i < 4; ++i) {
+      GREEN(20 + 10 * i);
+      vkCmdDrawIndirect(cb, draws_buffer, 16 * i, 1, 16);
+   }
+   GREEN(60);
    vkCmdDraw(cb, 6, 1, 0, 4);    /* a plain draw after them: instance 4 */
    vkCmdEndRenderPass(cb);
    VkBufferImageCopy const region = {.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .imageExtent = {W, 1, 1}};
@@ -147,14 +156,17 @@ int main(void)
 
    unsigned char * pixels;
    MUST(vkMapMemory(device, buffer_memory, 0, W * 4, 0, (void **)&pixels));
-   /* Column: which instance drew it (-1: left as cleared). */
-   static int const want[W] = {0, 1, -1, 3, 4, 5, 6, -1};
+   /* Column: the instance that is to be there and its draw's green (-1: left as cleared). */
+   static int const want[W][2] = {{0, 20}, {1, 20}, {-1, 0}, {3, 40}, {4, 60}, {5, 30}, {6, 30}, {7, 10}};
    int failures = 0;
    for (int x = 0; x < W; ++x) {
       unsigned char const * p = pixels + 4 * x;
-      int const drawn = p[1] == 255 && p[2] == 0, cleared = p[1] == 0 && p[2] == 255;
-      int const ok = want[x] < 0 ? cleared : drawn && p[0] == want[x];
-      printf("%s  column %d: %3d %3d %3d %3d  (%s)\n", ok ? "ok  " : "FAIL", x, p[0], p[1], p[2], p[3], want[x] < 0 ? "nothing drawn" : "its instance in red");
+      int const cleared = p[0] == 0 && p[1] == 0 && p[2] == 255;
+      int const ok = want[x][0] < 0 ? cleared : p[0] == want[x][0] && p[1] == want[x][1] && p[2] == 0;
+      printf("%s  column %d: ", ok ? "ok  " : "FAIL", x);
+      if (cleared) printf("nothing drawn"); else printf("instance %d of the draw with green %d", p[0], p[1]);
+      if (!ok) { if (want[x][0] < 0) printf(" (wanted: nothing)"); else printf(" (wanted: instance %d, green %d)", want[x][0], want[x][1]); }
+      printf("\n");
       failures += !ok;
    }
    printf(failures ? "FAILED: %d\n" : "all passed\n", failures);

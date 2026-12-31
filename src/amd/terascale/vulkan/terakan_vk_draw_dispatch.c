@@ -21,6 +21,8 @@
  * IN THE SOFTWARE.
  */
 
+#include "terakan_barrier.h"
+#include "terakan_physical_device.h"
 #include "terakan_vk_buffer.h"
 #include "terakan_vk_command_buffer.h"
 #include "terakan_vk_entrypoints.h"
@@ -250,7 +252,7 @@ terakan_vk_draw_indirect(VkCommandBuffer const commandBuffer, VkBuffer const buf
 
       uint32_t * packet = terakan_gfx_command_writer_emit_with_bo(
          command_writer, TERAKAN_GFX_COMMAND_WRITER_EMIT_CONTENTS_DRAW,
-         6 + (copy_base_instance ? 6 : 0) + 4 + 3, copy_base_instance ? 2 : 1, 0,
+         6 + (copy_base_instance ? 6 + 5 : 0) + 4 + 3, copy_base_instance ? 2 : 1, 0,
          copy_base_instance ? 4 : 2);
       if (unlikely(packet == NULL)) {
          return;
@@ -295,6 +297,17 @@ terakan_vk_draw_indirect(VkCommandBuffer const commandBuffer, VkBuffer const buf
             terakan_bo_reference_writer_add_reference(&command_writer->base.bo_reference_writer,
                                                       base_instance_bo, false, true,
                                                       TERAKAN_BO_PRIORITY_UNIFORM_BUFFER));
+         /* The shader fetches the constants as a resource: what its caches hold of them is from
+          * before the copy.
+          */
+         *packet++ = PKT3(PKT3_SURFACE_SYNC, 4 - 1, 0);
+         *packet++ = S_0085F0_SH_ACTION_ENA(true) | S_0085F0_TC_ACTION_ENA(true) |
+                     S_0085F0_VC_ACTION_ENA(terakan_gfx_command_writer_physical_device(command_writer)
+                                               ->chip_info.has_vertex_cache) |
+                     TERAKAN_BARRIER_SURFACE_SYNC_ENGINE_ME;
+         *packet++ = UINT32_MAX;
+         *packet++ = 0;
+         *packet++ = TERAKAN_BARRIER_SURFACE_SYNC_POLL_INTERVAL;
       }
 
       *packet++ = PKT3(EG_PKT3_SET_BASE, 3 - 1, 0);
