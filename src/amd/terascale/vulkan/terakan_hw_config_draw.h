@@ -645,6 +645,15 @@ terakan_hw_config_draw_set_vgt_index_offset(struct terakan_hw_config_draw * cons
       config, TERAKAN_HW_CONFIG_DRAW_ENTRY_VGT_INDEX_OFFSET, &config->vgt_index_offset_, value);
 }
 
+/* After the register was written from memory (an indirect draw's first vertex), and is not what
+ * is remembered here any more.
+ */
+static inline void
+terakan_hw_config_draw_invalidate_vgt_index_offset(struct terakan_hw_config_draw * const config)
+{
+   BITSET_SET(config->entries_modified_, TERAKAN_HW_CONFIG_DRAW_ENTRY_VGT_INDEX_OFFSET);
+}
+
 /* If the primitive reset index is wider than the index type, it doesn't cause resets. */
 static inline void
 terakan_hw_config_draw_set_vgt_multi_prim_ib_reset_index(

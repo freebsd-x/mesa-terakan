@@ -209,6 +209,18 @@ terakan_hw_config_shared_sq_vtx_start_inst_loc(struct terakan_hw_config_shared *
       BITFIELD_BIT(TERAKAN_HW_CONFIG_SHARED_ENTRY_SQ_VTX_START_INST_LOC);
 }
 
+/* After an indirect draw: the command processor has put the instance count and the first instance
+ * of the draw's own into the registers, which are not what is remembered here any more.
+ */
+static inline void
+terakan_hw_config_shared_draw_after_indirect(struct terakan_hw_config_shared * const config)
+{
+   assert(!config->is_compute_active_);
+   config->draw_.entries_modified |=
+      BITFIELD_BIT(TERAKAN_HW_CONFIG_SHARED_ENTRY_DRAW_VGT_NUM_INSTANCES) |
+      BITFIELD_BIT(TERAKAN_HW_CONFIG_SHARED_ENTRY_SQ_VTX_START_INST_LOC);
+}
+
 static inline void
 terakan_hw_config_shared_draw_set_vgt_primitive_type(struct terakan_hw_config_shared * const config,
                                                      uint32_t const value)

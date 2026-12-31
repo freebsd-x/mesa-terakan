@@ -111,6 +111,35 @@ terakan_resinfo_constants_set_base_instance(struct terakan_resinfo_constants_sta
    state->base_instance_ = base_instance;
 }
 
+/* For draws whose first instance the device reads from memory itself: before the constants are
+ * applied, has the vertex stage's be written to memory of their own, and after the draw, has them
+ * forgotten (what the device put in them is not known here).
+ */
+static inline void
+terakan_resinfo_constants_renew_vertex(struct terakan_resinfo_constants_state * const state)
+{
+   state->stages_[MESA_SHADER_VERTEX].bo = NULL;
+}
+
+/* After applying: where the vertex stage's base instance (one dword) is to be written, if the
+ * shader reads it. Returns whether it does.
+ */
+static inline bool
+terakan_resinfo_constants_get_base_instance_destination(
+   struct terakan_resinfo_constants_state const * const state,
+   struct terakan_bo const ** const bo_out, uint64_t * const va_out)
+{
+   struct terakan_resinfo_constants_state_stage const * const stage =
+      &state->stages_[MESA_SHADER_VERTEX];
+   if (!(state->stages_using_resinfo_constants_ & BITFIELD_BIT(MESA_SHADER_VERTEX)) ||
+       !stage->usage.base_instance || stage->bo == NULL) {
+      return false;
+   }
+   *bo_out = stage->bo;
+   *va_out = stage->va;
+   return true;
+}
+
 struct terakan_gfx_command_writer;
 
 void terakan_resinfo_constants_apply(struct terakan_gfx_command_writer * command_writer,
