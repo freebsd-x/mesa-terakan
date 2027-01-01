@@ -151,6 +151,15 @@ terakan_vk_MapMemory2KHR(VkDevice const deviceHandle,
 }
 
 VKAPI_ATTR void VKAPI_CALL
+terakan_vk_GetDeviceMemoryCommitment(UNUSED VkDevice const device,
+                                     UNUSED VkDeviceMemory const memory,
+                                     VkDeviceSize * const pCommittedMemoryInBytes)
+{
+   /* Only for lazily allocated memory, and no such memory type is offered. */
+   *pCommittedMemoryInBytes = 0;
+}
+
+VKAPI_ATTR void VKAPI_CALL
 terakan_vk_FreeMemory(VkDevice const deviceHandle, VkDeviceMemory const deviceMemory,
                       VkAllocationCallbacks const * const pAllocator)
 {

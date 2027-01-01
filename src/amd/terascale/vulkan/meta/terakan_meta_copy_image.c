@@ -37,6 +37,10 @@ enum {
    /* In blocks, signed. */
    TERAKAN_META_COPY_IMAGE_CONST_SRC_MINUS_DST_OFFSET_X,
    TERAKAN_META_COPY_IMAGE_CONST_SRC_MINUS_DST_OFFSET_Y,
+   /* Index of the sample to fetch, or the mip level relative to that of the source descriptor (0)
+    * for single-sampled images.
+    */
+   TERAKAN_META_COPY_IMAGE_CONST_SRC_SAMPLE,
 
    TERAKAN_META_COPY_IMAGE_CONSTS_COUNT,
 };
@@ -47,7 +51,7 @@ static uint32_t const terakan_meta_copy_image_ps_r8xx[] = {
       S_SQ_CF_ALU_WORD0_KCACHE_MODE0(V_SQ_CF_KCACHE_LOCK_1),
    S_SQ_CF_ALU_WORD1_KCACHE_ADDR0(
       TERAKAN_KCACHE_DWORD_LINE(TERAKAN_META_COPY_IMAGE_CONST_SRC_MINUS_DST_OFFSET_X)) |
-      S_SQ_CF_ALU_WORD1_COUNT(1) | EG_V_SQ_CF_ALU_WORD1_SQ_CF_INST_ALU,
+      S_SQ_CF_ALU_WORD1_COUNT(2) | EG_V_SQ_CF_ALU_WORD1_SQ_CF_INST_ALU,
 
    /* 1: Fetch from the source texture. */
    S_SQ_CF_WORD0_ADDR(6),
@@ -65,17 +69,17 @@ static uint32_t const terakan_meta_copy_image_ps_r8xx[] = {
 
    /* 3: ALU clause. */
 
-   /* +0-1: Apply the address offset to R0.XY.
+   /* +0-2: Apply the address offset to R0.XY, and place the sample index in R0.W.
     * Cycle 0: X = R0, Y = R0.
     */
    TERAKAN_KCACHE_DWORD_WORD0_SRC1(0, TERAKAN_META_COPY_IMAGE_CONST_SRC_MINUS_DST_OFFSET_X) |
       TERAKAN_SHADER_OP2(false, 0, 'X', ADD_INT, EG, 0, 'X', 0, 0, VEC_012),
    TERAKAN_KCACHE_DWORD_WORD0_SRC1(0, TERAKAN_META_COPY_IMAGE_CONST_SRC_MINUS_DST_OFFSET_Y) |
-      TERAKAN_SHADER_OP2(true, 0, 'Y', ADD_INT, EG, 0, 'Y', 0, 0, VEC_012),
+      TERAKAN_SHADER_OP2(false, 0, 'Y', ADD_INT, EG, 0, 'Y', 0, 0, VEC_012),
+   TERAKAN_KCACHE_DWORD_WORD0_SRC01(0, TERAKAN_META_COPY_IMAGE_CONST_SRC_SAMPLE) |
+      TERAKAN_SHADER_OP1(true, 0, 'W', MOV, EG, 0, 0, VEC_012),
 
-   /* 5 (alignment padding), 6-7: Fetch from the source texture to R0. */
-   0,
-   0,
+   /* 6-7: Fetch from the source texture to R0. */
    S_SQ_TEX_WORD0_TEX_INST(3) |
       S_SQ_TEX_WORD0_RESOURCE_ID(TERAKAN_SRV_RANGE_IMMEDIATE_CONSTANTS_OR_META_PRIMARY) |
       S_SQ_TEX_WORD0_SRC_GPR(0),
@@ -83,7 +87,7 @@ static uint32_t const terakan_meta_copy_image_ps_r8xx[] = {
       S_SQ_TEX_WORD1_DST_SEL_Y(TERASCALE_SWIZZLE_Y) |
       S_SQ_TEX_WORD1_DST_SEL_Z(TERASCALE_SWIZZLE_Z) | S_SQ_TEX_WORD1_DST_SEL_W(TERASCALE_SWIZZLE_W),
    S_SQ_TEX_WORD2_SRC_SEL_X(TERASCALE_SWIZZLE_X) | S_SQ_TEX_WORD2_SRC_SEL_Y(TERASCALE_SWIZZLE_Y) |
-      S_SQ_TEX_WORD2_SRC_SEL_Z(TERASCALE_SWIZZLE_Z) | S_SQ_TEX_WORD2_SRC_SEL_W(TERASCALE_SWIZZLE_0),
+      S_SQ_TEX_WORD2_SRC_SEL_Z(TERASCALE_SWIZZLE_Z) | S_SQ_TEX_WORD2_SRC_SEL_W(TERASCALE_SWIZZLE_W),
    0,
 };
 
@@ -93,10 +97,10 @@ static uint32_t const terakan_meta_copy_image_ps_r9xx[] = {
       S_SQ_CF_ALU_WORD0_KCACHE_MODE0(V_SQ_CF_KCACHE_LOCK_1),
    S_SQ_CF_ALU_WORD1_KCACHE_ADDR0(
       TERAKAN_KCACHE_DWORD_LINE(TERAKAN_META_COPY_IMAGE_CONST_SRC_MINUS_DST_OFFSET_X)) |
-      S_SQ_CF_ALU_WORD1_COUNT(1) | EG_V_SQ_CF_ALU_WORD1_SQ_CF_INST_ALU,
+      S_SQ_CF_ALU_WORD1_COUNT(2) | EG_V_SQ_CF_ALU_WORD1_SQ_CF_INST_ALU,
 
    /* 1: Fetch from the source texture. */
-   S_SQ_CF_WORD0_ADDR(6),
+   S_SQ_CF_WORD0_ADDR(8),
    S_SQ_CF_WORD1_COUNT(0) | S_SQ_CF_WORD1_BARRIER(true) | EG_V_SQ_CF_WORD1_SQ_CF_INST_TEX,
 
    /* 2: Export the color. */
@@ -114,15 +118,19 @@ static uint32_t const terakan_meta_copy_image_ps_r9xx[] = {
 
    /* 4: ALU clause. */
 
-   /* +0-1: Apply the address offset to R0.XY.
+   /* +0-2: Apply the address offset to R0.XY, and place the sample index in R0.W.
     * Cycle 0: X = R0, Y = R0.
     */
    TERAKAN_KCACHE_DWORD_WORD0_SRC1(0, TERAKAN_META_COPY_IMAGE_CONST_SRC_MINUS_DST_OFFSET_X) |
       TERAKAN_SHADER_OP2(false, 0, 'X', ADD_INT, EG, 0, 'X', 0, 0, VEC_012),
    TERAKAN_KCACHE_DWORD_WORD0_SRC1(0, TERAKAN_META_COPY_IMAGE_CONST_SRC_MINUS_DST_OFFSET_Y) |
-      TERAKAN_SHADER_OP2(true, 0, 'Y', ADD_INT, EG, 0, 'Y', 0, 0, VEC_012),
+      TERAKAN_SHADER_OP2(false, 0, 'Y', ADD_INT, EG, 0, 'Y', 0, 0, VEC_012),
+   TERAKAN_KCACHE_DWORD_WORD0_SRC01(0, TERAKAN_META_COPY_IMAGE_CONST_SRC_SAMPLE) |
+      TERAKAN_SHADER_OP1(true, 0, 'W', MOV, EG, 0, 0, VEC_012),
 
-   /* 6-7: Fetch from the source texture to R0. */
+   /* 7 (alignment padding), 8-9: Fetch from the source texture to R0. */
+   0,
+   0,
    S_SQ_TEX_WORD0_TEX_INST(3) |
       S_SQ_TEX_WORD0_RESOURCE_ID(TERAKAN_SRV_RANGE_IMMEDIATE_CONSTANTS_OR_META_PRIMARY) |
       S_SQ_TEX_WORD0_SRC_GPR(0),
@@ -130,7 +138,7 @@ static uint32_t const terakan_meta_copy_image_ps_r9xx[] = {
       S_SQ_TEX_WORD1_DST_SEL_Y(TERASCALE_SWIZZLE_Y) |
       S_SQ_TEX_WORD1_DST_SEL_Z(TERASCALE_SWIZZLE_Z) | S_SQ_TEX_WORD1_DST_SEL_W(TERASCALE_SWIZZLE_W),
    S_SQ_TEX_WORD2_SRC_SEL_X(TERASCALE_SWIZZLE_X) | S_SQ_TEX_WORD2_SRC_SEL_Y(TERASCALE_SWIZZLE_Y) |
-      S_SQ_TEX_WORD2_SRC_SEL_Z(TERASCALE_SWIZZLE_Z) | S_SQ_TEX_WORD2_SRC_SEL_W(TERASCALE_SWIZZLE_0),
+      S_SQ_TEX_WORD2_SRC_SEL_Z(TERASCALE_SWIZZLE_Z) | S_SQ_TEX_WORD2_SRC_SEL_W(TERASCALE_SWIZZLE_W),
    0,
 };
 
@@ -214,10 +222,14 @@ terakan_vk_CmdCopyImage2(VkCommandBuffer const commandBuffer,
    struct terakan_vk_image const * const src_image =
       terakan_vk_image_from_handle(pCopyImageInfo->srcImage);
 
-   /* TODO(Triang3l): Multisampled image copying, possibly by copying fragments (directly, not via
-    * coverage samples) with sample shading, and the FMask with pixel shading - and with some path
-    * for depth/stencil.
+   /* Multisampled color images have no FMask, every sample is stored in full, so they are copied
+    * sample by sample: each is fetched by its index, and written with only it in the sample mask.
+    * Prior to R9xx, the rasterization sample count is also that of the render target.
     */
+   unsigned const samples_log2 = dst_image->extent.samples_log2;
+   if (unlikely(samples_log2 != src_image->extent.samples_log2)) {
+      return;
+   }
 
    struct terakan_image_descriptor_create_info dst_descriptor_create_info = {};
    terakan_vk_image_descriptor_create_info_set_image(&dst_descriptor_create_info, dst_image);
@@ -228,11 +240,16 @@ terakan_vk_CmdCopyImage2(VkCommandBuffer const commandBuffer,
       TERAKAN_BARRIER_ACTION_FLUSH_INV_CB_RTV_DATA |
       TERAKAN_BARRIER_ACTION_PARTIAL_FLUSH_CP_THROUGH_PS;
 
-   static struct terakan_meta_config_draw_begin_options const meta_begin_options = {
+   struct terakan_meta_config_draw_begin_options const meta_begin_options = {
       .vgt_primitive_type = V_008958_DI_PT_RECTLIST,
       .cb_and_db_shader_control_mode =
          TERAKAN_META_CONFIG_DRAW_BEGIN_CB_MODE_NORMAL_WITH_RTV_AND_DYNAMIC_DB_SHADER_CONTROL,
-      .rasterization = {.enable = true},
+      .rasterization =
+         {
+            .enable = true,
+            .msaa_num_samples_log2 = samples_log2,
+            .msaa_num_anchor_samples_log2 = samples_log2,
+         },
    };
    terakan_meta_config_draw_begin(command_writer, &meta_begin_options);
    terakan_meta_config_draw_set_sq_pgm_vs(command_writer,
@@ -270,12 +287,16 @@ terakan_vk_CmdCopyImage2(VkCommandBuffer const commandBuffer,
          src_offset_blocks.x - dst_region_rect.offset.x;
       constants[TERAKAN_META_COPY_IMAGE_CONST_SRC_MINUS_DST_OFFSET_Y] =
          src_offset_blocks.y - dst_region_rect.offset.y;
-      terakan_meta_config_draw_update_kcache_push_constants(command_writer, &constants_state,
-                                                            constants, false, true);
 
       u_foreach_bit (dst_aspect_bit_index, region->dstSubresource.aspectMask) {
          VkImageAspectFlagBits const dst_aspect =
             (VkImageAspectFlagBits)((VkImageAspectFlags)1 << dst_aspect_bit_index);
+         if (samples_log2 != 0u && dst_aspect != VK_IMAGE_ASPECT_COLOR_BIT) {
+            /* TODO: The samples of a pixel are stored together in depth / stencil surfaces, and
+             * apart in color surfaces, so they can't be written via the color buffer.
+             */
+            continue;
+         }
          int const dst_surface_index =
             terakan_vk_image_aspect_surface_index(dst_image->vk.aspects, dst_aspect);
          /* According to the valid usage rules, the only case where the copy aspect masks may
@@ -342,8 +363,10 @@ terakan_vk_CmdCopyImage2(VkCommandBuffer const commandBuffer,
 
          struct terakan_srv_descriptor src_descriptor;
          if (unlikely(!terakan_image_create_srv_descriptor(&src_descriptor_create_info,
-                                                           V_030000_SQ_TEX_DIM_2D_ARRAY, 03210u,
-                                                           &src_descriptor))) {
+                                                           samples_log2 != 0u
+                                                              ? V_030000_SQ_TEX_DIM_2D_ARRAY_MSAA
+                                                              : V_030000_SQ_TEX_DIM_2D_ARRAY,
+                                                           03210u, &src_descriptor))) {
             continue;
          }
 
@@ -362,14 +385,21 @@ terakan_vk_CmdCopyImage2(VkCommandBuffer const commandBuffer,
                                              TERAKAN_SRV_RANGE_IMMEDIATE_CONSTANTS_OR_META_PRIMARY,
                                              src_image->bo, &src_descriptor);
 
-            terakan_meta_draw_rect(
-               command_writer,
-               terakan_vk_rect_to_screen_rect(
-                  dst_region_rect,
-                  (struct terakan_screen_rect){
-                     .bounds = {[1] = {G_028C78_WIDTH_MAX(dst_descriptor.dim) + 1,
-                                       G_028C78_HEIGHT_MAX(dst_descriptor.dim) + 1}}}),
-               dst_descriptor_slices);
+            for (uint32_t sample = 0; sample < (uint32_t)1 << samples_log2; ++sample) {
+               constants[TERAKAN_META_COPY_IMAGE_CONST_SRC_SAMPLE] = (int32_t)sample;
+               terakan_meta_config_draw_update_kcache_push_constants(
+                  command_writer, &constants_state, constants, false, true);
+               terakan_hw_config_draw_set_pa_sc_aa_mask(&command_writer->hw_config_draw,
+                                                        (uint16_t)BITFIELD_BIT(sample));
+               terakan_meta_draw_rect(
+                  command_writer,
+                  terakan_vk_rect_to_screen_rect(
+                     dst_region_rect,
+                     (struct terakan_screen_rect){
+                        .bounds = {[1] = {G_028C78_WIDTH_MAX(dst_descriptor.dim) + 1,
+                                          G_028C78_HEIGHT_MAX(dst_descriptor.dim) + 1}}}),
+                  dst_descriptor_slices);
+            }
 
             dst_descriptor_create_info.subresource_range.base_z_or_array_layer +=
                dst_descriptor_slices;
