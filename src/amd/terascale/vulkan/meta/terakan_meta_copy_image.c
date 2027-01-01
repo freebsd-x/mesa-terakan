@@ -398,6 +398,13 @@ terakan_meta_copy_multisampled_image_to_db(
    };
    terakan_meta_config_draw_begin(command_writer, &meta_begin_options);
    terakan_meta_config_draw_set_cb_color_control_for_mode(command_writer, V_028808_CB_DISABLE);
+   /* `CB_TARGET_MASK` must be zeroed even with the color buffer disabled, so the kernel driver doesn't
+    * validate what is bound, which may be UAVs of a dispatch, as RTVs using the previous mask.
+    */
+   terakan_app_config_draw_set_pending(
+      &command_writer->app_config_draw,
+      TERAKAN_APP_CONFIG_DRAW_ENTRY_CB_COLOR_RTV_AND_BLEND_CONTROL);
+   terakan_hw_config_draw_set_cb_target_mask(&command_writer->hw_config_draw, 0b0);
    terakan_meta_config_draw_set_sq_pgm_vs(command_writer,
                                           TERAKAN_META_SHADER_POSITION_AND_LAYER_FROM_INDEX_VS);
    terakan_meta_config_draw_set_sq_pgm_ps(command_writer, TERAKAN_META_SHADER_COPY_IMAGE_TO_DB_PS);
