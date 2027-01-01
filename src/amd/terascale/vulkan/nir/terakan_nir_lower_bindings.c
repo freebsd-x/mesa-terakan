@@ -2101,6 +2101,18 @@ terakan_nir_lower_bindings_instr_image_atomic(nir_builder * const builder,
             .uav_return_binding_r600 = terakan_nir_use_uav_immediate_srvs(
                builder, uav_base, mutable_srv_binding.array_size, state),
             .mega_fetch_count_r600 = sizeof(uint32_t)));
+   } else if (nir_intrinsic_atomic_op(intrinsic) == nir_atomic_op_xchg &&
+              dimensionality != GLSL_SAMPLER_DIM_BUF) {
+      /* An exchange without the result is a store, but raw ones are for buffers, not for images.
+       * Images with atomics have one 32-bit component, which the typed one doesn't convert.
+       */
+      nir_def * const zero = nir_imm_zero(builder, 1, 32);
+      nir_uav_instr_r600(builder, binding_array_index, uav_coord,
+                         nir_vec4(builder, intrinsic->src[3].ssa, zero, zero, zero),
+                         nir_undef(builder, 1, 32), .uav_op_r600 = V_RAT_INST_STORE_TYPED,
+                         .access = access, .binding = uav_base);
+      nir_def_replace(&intrinsic->def,
+                      nir_undef(builder, intrinsic->def.num_components, intrinsic->def.bit_size));
    } else {
       nir_uav_instr_r600(builder, binding_array_index, uav_coord, intrinsic->src[3].ssa,
                          compare_value, .uav_op_r600 = uav_op, .access = access,
