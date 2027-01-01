@@ -1029,6 +1029,9 @@ terakan_hw_config_draw_emit_pa_sc_aa_config_sample_locs(
     *
     * On R8xx, consecutive sample location registers contain 1 dword per pixel for up to 4x MSAA,
     * or 2 dwords per pixel for 8x MSAA.
+    * But for 2x MSAA, there are the locations of 2 pixels in a dword (as seen on Whistler, where the
+    * odd columns had the 3rd and the 4th bytes), so only the first 2 dwords are used, and the other 2
+    * are the same here.
     * Emitting all locations in a single `SET_CONTEXT_REG` packet.
     *
     * On R9xx, consecutive registers always store 4 dwords per pixel.
@@ -1039,6 +1042,8 @@ terakan_hw_config_draw_emit_pa_sc_aa_config_sample_locs(
     */
    bool const separate_set_sample_locs_per_pixel =
       is_r9xx && sample_locs_dwords_per_pixel_log2 != 2;
+
+   bool const two_pixels_per_dword = !is_r9xx && sample_count_log2 == 1;
 
    uint32_t * packet = terakan_gfx_command_writer_emit(
       command_writer, TERAKAN_GFX_COMMAND_WRITER_EMIT_CONTENTS_CONFIG,
@@ -1070,9 +1075,17 @@ terakan_hw_config_draw_emit_pa_sc_aa_config_sample_locs(
          "Using character type aliasing to write 8-bit MSAA sample locations assuming that `char` "
          "is 8-bit");
       unsigned char * const emitted_sample_locs = (unsigned char *)packet;
-      for (unsigned sample_index = 0; sample_index < sample_count; ++sample_index) {
-         emitted_sample_locs[sample_index ^ (UTIL_ARCH_BIG_ENDIAN ? 3 : 0)] =
-            config->pa_sc_aa_config_sample_locs_.sample_locs[sample_index][pixel_index];
+      if (two_pixels_per_dword) {
+         for (unsigned loc_index = 0; loc_index < 2 * 2; ++loc_index) {
+            emitted_sample_locs[loc_index ^ (UTIL_ARCH_BIG_ENDIAN ? 3 : 0)] =
+               config->pa_sc_aa_config_sample_locs_
+                  .sample_locs[loc_index & 1][(2 * pixel_index + (loc_index >> 1)) & 3];
+         }
+      } else {
+         for (unsigned sample_index = 0; sample_index < sample_count; ++sample_index) {
+            emitted_sample_locs[sample_index ^ (UTIL_ARCH_BIG_ENDIAN ? 3 : 0)] =
+               config->pa_sc_aa_config_sample_locs_.sample_locs[sample_index][pixel_index];
+         }
       }
       packet += sample_locs_dwords_per_pixel;
    }
