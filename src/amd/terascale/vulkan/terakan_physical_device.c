@@ -440,7 +440,9 @@ terakan_physical_device_get_capabilities(
    features_out->fragmentStoresAndAtomics = true;
    /* TODO(Triang3l): shaderTessellationAndGeometryPointSize. */
    features_out->shaderImageGatherExtended = true;
-   /* TODO(Triang3l): Shader storage image format features. */
+   features_out->shaderStorageImageExtendedFormats = true;
+   features_out->shaderStorageImageReadWithoutFormat = true;
+   features_out->shaderStorageImageWriteWithoutFormat = true;
    /* TODO(Triang3l): Shader binding array dynamic indexing. */
    features_out->shaderClipDistance = true;
    features_out->shaderCullDistance = true;
