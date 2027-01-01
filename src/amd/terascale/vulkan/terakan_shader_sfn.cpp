@@ -190,6 +190,8 @@ terakan_shader_impl_compile(terakan_shader_impl * const shader, terakan_device *
           *     are skipped."
           */
          S_02880C_ALPHA_TO_MASK_DISABLE(!shader->fs.alpha_to_coverage_possible) |
+         /* The alpha for it is exported to the DB, and that of the color is 1. */
+         S_02880C_COVERAGE_TO_MASK_ENABLE(key->ps.alpha_to_one_and_coverage) |
          S_02880C_CONSERVATIVE_Z_EXPORT(nir->info.fs.depth_layout == FRAG_DEPTH_LAYOUT_GREATER
                                            ? V_02880C_EXPORT_GREATER_THAN_Z
                                            : (nir->info.fs.depth_layout == FRAG_DEPTH_LAYOUT_LESS

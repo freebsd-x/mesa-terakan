@@ -566,6 +566,10 @@ terakan_nir_lower_and_optimize_post_link(
       nir_shader_intrinsics_pass(nir, terakan_shader_gather_alpha_to_coverage_instr,
                                  nir_metadata_all, &result.alpha_to_coverage_possible);
 
+      /* Like alpha to coverage, for the first output only, and not for integers. */
+      result.alpha_to_one = options->alpha_to_one && result.alpha_to_coverage_possible;
+      result.alpha_to_one_and_coverage = result.alpha_to_one && options->alpha_to_coverage;
+
       result.full_sample_shading = nir->info.fs.uses_sample_shading;
       result.sample_shading = result.full_sample_shading || options->sample_shading;
       if (result.sample_shading) {
@@ -775,6 +779,9 @@ terakan_shader_impl_apply_lower_and_optimize_post_link_result(
    if (stage == MESA_SHADER_FRAGMENT) {
       shader->fs.full_sample_shading = result->full_sample_shading;
       shader->fs.alpha_to_coverage_possible = result->alpha_to_coverage_possible;
+      shader_key->ps.alpha_to_one = result->alpha_to_one;
+      shader_key->ps.alpha_to_one_first_only = result->alpha_to_one;
+      shader_key->ps.alpha_to_one_and_coverage = result->alpha_to_one_and_coverage;
       /* Only the samples of the invocation are in `gl_SampleMaskIn`. */
       shader_key->ps.apply_sample_id_mask = result->sample_shading;
       shader->fs.rtv_mapping = result->rtv_mapping;

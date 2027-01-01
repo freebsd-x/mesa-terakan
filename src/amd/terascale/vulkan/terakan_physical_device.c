@@ -424,7 +424,7 @@ terakan_physical_device_get_capabilities(
    features_out->fillModeNonSolid = true;
    features_out->wideLines = true;
    features_out->largePoints = true;
-   /* TODO(Triang3l): alphaToOne. */
+   features_out->alphaToOne = true;
    features_out->multiViewport = true;
    features_out->samplerAnisotropy = true;
    features_out->textureCompressionBC = true;

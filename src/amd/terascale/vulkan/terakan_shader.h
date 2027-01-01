@@ -494,6 +494,10 @@ struct terakan_nir_lower_and_optimize_post_link_options {
     */
    bool sample_shading;
 
+   /* For a fragment shader, as in the pipeline. */
+   bool alpha_to_coverage;
+   bool alpha_to_one;
+
    struct terakan_physical_device const * physical_device;
 };
 
@@ -511,6 +515,8 @@ struct terakan_nir_lower_and_optimize_post_link_result {
    bool sample_shading;
    bool full_sample_shading;
    bool alpha_to_coverage_possible;
+   bool alpha_to_one;
+   bool alpha_to_one_and_coverage;
 };
 
 struct terakan_nir_lower_and_optimize_post_link_result terakan_nir_lower_and_optimize_post_link(
