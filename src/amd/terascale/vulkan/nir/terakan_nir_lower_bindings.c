@@ -413,7 +413,7 @@ terakan_nir_get_binding(nir_builder * const builder, nir_binding const * const b
        */
    }
 
-   if (!allow_null_array_index) {
+   if (!allow_null_array_index && hw_binding.array_index_opt.def == NULL) {
       hw_binding.array_index_opt = nir_get_scalar(nir_imm_zero(builder, 1, 32), 0);
    }
 
