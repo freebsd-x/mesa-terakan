@@ -12,6 +12,7 @@
 #include <fcntl.h>
 #include <stdbool.h>
 #include <stdio.h>
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -19,7 +20,7 @@
 #include <xf86drm.h>
 #include <radeon_drm.h>
 
-static struct { off_t at; __u64 size; } bos[4096];
+static struct { off_t at; __u64 size; } bos[65536];
 static unsigned bo_count = 1;
 static off_t file_size;
 
@@ -69,7 +70,7 @@ static int check(struct drm_radeon_cs const * const cs)
       if (xr_cs_check == NULL) { fprintf(stderr, "nocard: %s\n", dlerror()); exit(3); }
    }
    __u64 const * const chunks = (__u64 const *)(uintptr_t)cs->chunks;
-   static struct xr_cs_buf named[4096];
+   static struct xr_cs_buf named[65536];
    uint32_t named_count = 0, count = 0, * words = NULL;
    for (__u32 c = 0; c < cs->num_chunks; ++c) {
       struct drm_radeon_cs_chunk const * const chunk = (void const *)(uintptr_t)chunks[c];
@@ -77,9 +78,13 @@ static int check(struct drm_radeon_cs const * const cs)
       if (chunk->chunk_id == RADEON_CHUNK_ID_RELOCS) {
          struct drm_radeon_cs_reloc const * const relocs = data;
          named_count = chunk->length_dw / (sizeof(*relocs) / 4);
-         if (named_count > 4096) return -ENOMEM;
-         for (uint32_t i = 0; i < named_count; ++i)
-            named[i] = (struct xr_cs_buf){.at = (uint64_t)(relocs[i].handle + 1) << 28, .size = (bos[relocs[i].handle].size + 4095) & ~(uint64_t)4095};
+         if (named_count > 65536) return -ENOMEM;
+         /* One after another with a gap, as some packets have only 32 bits for an address. */
+         uint64_t at = 1 << 20;
+         for (uint32_t i = 0; i < named_count; ++i) {
+            named[i] = (struct xr_cs_buf){.at = at, .size = (bos[relocs[i].handle].size + 4095) & ~(uint64_t)4095};
+            at = (at + named[i].size + (1 << 20) + 0xffff) & ~(uint64_t)0xffff;
+         }
       } else if (chunk->chunk_id == RADEON_CHUNK_ID_IB) {
          count = chunk->length_dw;
          words = malloc((size_t)count * 4 + 4);
@@ -95,9 +100,8 @@ static int check(struct drm_radeon_cs const * const cs)
    return fine ? 0 : -EINVAL;
 }
 
-int drmCommandWriteRead(int fd, unsigned long command, void * data, unsigned long size)
+static int answer(int fd, unsigned long command, void * data)
 {
-   (void)size;
    switch (command) {
    case DRM_RADEON_GEM_INFO:
       *(struct drm_radeon_gem_info *)data = (struct drm_radeon_gem_info){.gart_size = 512 << 20, .vram_size = 512 << 20, .vram_visible = 256 << 20};
@@ -109,7 +113,7 @@ int drmCommandWriteRead(int fd, unsigned long command, void * data, unsigned lon
    }
    case DRM_RADEON_GEM_CREATE: {
       struct drm_radeon_gem_create * const c = data;
-      if (bo_count >= 4096) return -ENOMEM;
+      if (bo_count >= 65536) return -ENOMEM;
       bos[bo_count].at = file_size;
       bos[bo_count].size = c->size;
       file_size += (off_t)((c->size + 0xffff) & ~(__u64)0xffff);
@@ -140,6 +144,16 @@ int drmCommandWriteRead(int fd, unsigned long command, void * data, unsigned lon
    default:
       return 0;
    }
+}
+/* A program may have several threads. */
+int drmCommandWriteRead(int fd, unsigned long command, void * data, unsigned long size)
+{
+   static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+   (void)size;
+   pthread_mutex_lock(&lock);
+   int const result = answer(fd, command, data);
+   pthread_mutex_unlock(&lock);
+   return result;
 }
 int drmCommandWrite(int fd, unsigned long command, void * data, unsigned long size) { (void)fd; (void)command; (void)data; (void)size; return 0; }
 int drmIoctl(int fd, unsigned long request, void * arg) { (void)fd; (void)request; (void)arg; return 0; }
