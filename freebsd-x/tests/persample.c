@@ -279,7 +279,9 @@ int main(void)
                if (c == 4) bad = got[0] != 64 || got[1] != 64 || !(got[2] >> s & 1) || (got[2] & ~all);
                /* (Vulkan lets it be elsewhere in the pixel; the CPU's driver has it in the center.) */
                if (c == 5 && getenv("TRY_ON_CPU") && got[0] == 64 && got[1] == 64) bad = 0;
-               if (bad && ++wrong <= 4) printf("      sample %d at %d,%d: %d %d %d %d, not %d %d %d %d\n", s, x, y, got[0], got[1], got[2], got[3], want[c][0], want[c][1], want[c][2], want[c][3]);
+               wrong += bad;
+               if (bad && x < 2 && y < 2)   /* (one of each pixel of a square) */
+                  printf("      sample %d at %d,%d: %d %d %d %d, not %d %d %d %d\n", s, x, y, got[0], got[1], got[2], got[3], want[c][0], want[c][1], want[c][2], want[c][3]);
             }
       printf("%s  %u samples, %s: %d of %d wrong\n", wrong ? "FAIL" : "ok  ", samples, cases[c].name, wrong, (int)samples * W * H);
       failed += wrong != 0;
