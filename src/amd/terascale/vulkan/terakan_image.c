@@ -745,6 +745,30 @@ terakan_image_surface_compute(
          (uint64_t)level->slice_size_bytes_shr8 * level->aligned_extent_surfels[2];
    }
 
+   if (surfels_per_block == 3u && image_info->extent.levels > 1u) {
+      /* The kernel driver's submission validation (`evergreen_cs_track_validate_texture`) aligns the
+       * pitch of the mips of 3x-expanded formats to 64 (the alignment for linear surfaces) whole
+       * blocks, rather than to 64 surfels like the texture fetch hardware, so it expects more memory
+       * than is actually accessed. Reserve enough for the submission to be accepted, without
+       * changing the layout.
+       */
+      assert(base_level_array_mode == V_028C70_ARRAY_LINEAR_ALIGNED);
+      uint64_t validated_end_bytes_shr8 = surface_out->levels[1].offset_in_memory_bytes_shr8;
+      for (uint16_t level_index = 1; level_index < image_info->extent.levels; ++level_index) {
+         struct terakan_image_surface_level const * const level = &surface_out->levels[level_index];
+         uint64_t const validated_slice_size_bytes =
+            (uint64_t)bytes_per_block *
+            ALIGN_POT((uint32_t)u_minify(image_info->extent.width, level_index),
+                      level_alignments.pitch_surfels) *
+            level->aligned_extent_surfels[1];
+         validated_end_bytes_shr8 += MAX2(DIV_ROUND_UP(validated_slice_size_bytes, 0x100u),
+                                          (uint64_t)level->slice_size_bytes_shr8) *
+                                     level->aligned_extent_surfels[2];
+      }
+      level_offset_in_aspect_bytes_shr8 =
+         MAX2(level_offset_in_aspect_bytes_shr8, validated_end_bytes_shr8);
+   }
+
    uint64_t const aspect_offset_in_memory_bytes_shr8 =
       ALIGN_POT(offset_in_memory_lower_bound_bytes_shr8, surface_out->alignment_bytes_shr8);
    surface_out->offset_in_memory_bytes_shr8 = aspect_offset_in_memory_bytes_shr8;
