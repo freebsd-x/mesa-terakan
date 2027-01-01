@@ -1,7 +1,9 @@
-/* Tries vkCmdCopyImage between multisampled images on the card (Vulkan 1.0), with 2, 4 and 8
+/* Tries vkCmdResolveImage and vkCmdCopyImage between multisampled images on the card (Vulkan 1.0), with 2, 4 and 8
  * samples. Every sample of every pixel of the source is another colour (a draw for each sample,
  * with a sample mask); the destination is cleared, a part of the source is copied to another place
- * in it, and each of its samples is then drawn to a plain image by texelFetch, and read.
+ * in it, and each of its samples is then drawn to a plain image by texelFetch, and read. The same
+ * part of the source is also resolved, to that place in the second layer of the second level of an
+ * image, whose first layer must stay as it was.
  *   cc -o samples samples.c -I/usr/local/include -L/usr/local/lib -lvulkan
  */
 #include <stdint.h>
@@ -115,7 +117,7 @@ int main(void)
    VkQueue queue;
    vkGetDeviceQueue(device, 0, 0, &queue);
 
-   VkDeviceSize const size = 4 * W * H * 8;
+   VkDeviceSize const size = 4 * W * H * (8 + 2);   /* the samples; the two layers resolved to */
    VkBufferCreateInfo const bci = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = size, .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT};
    VkBuffer buffer;
    MUST(vkCreateBuffer(device, &bci, NULL, &buffer));
@@ -161,6 +163,15 @@ int main(void)
       for (uint32_t i = 0; i < size; ++i) ((uint8_t *)bytes)[i] = 7;
       struct image src, dst, plain[8];
       if (make_image(&src, samples) || make_image(&dst, samples)) return 2;
+      VkImageCreateInfo const two = {.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .imageType = VK_IMAGE_TYPE_2D, .format = FORMAT, .extent = {2 * W, 2 * H, 1}, .mipLevels = 2, .arrayLayers = 2, .samples = VK_SAMPLE_COUNT_1_BIT, .tiling = VK_IMAGE_TILING_OPTIMAL,
+         .usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT};
+      VkImage resolved;
+      MUST(vkCreateImage(device, &two, NULL, &resolved));
+      vkGetImageMemoryRequirements(device, resolved, &req);
+      VkMemoryAllocateInfo const rai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = req.size, .memoryTypeIndex = memory_type(req.memoryTypeBits, 0)};
+      VkDeviceMemory resolved_memory;
+      MUST(vkAllocateMemory(device, &rai, NULL, &resolved_memory));
+      MUST(vkBindImageMemory(device, resolved, resolved_memory, 0));
       VkRenderPass pass;
       VkFramebuffer fb, plain_fb[8];
       VkPipeline writer[8];
@@ -179,13 +190,15 @@ int main(void)
       MUST(vkAllocateCommandBuffers(device, &cbai, &cb));
       VkCommandBufferBeginInfo const begin = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
       MUST(vkBeginCommandBuffer(cb, &begin));
-      for (uint32_t i = 0; i < 2 + samples; ++i) {
-         VkImageMemoryBarrier const to = {.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, .newLayout = VK_IMAGE_LAYOUT_GENERAL, .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .image = i == 0 ? src.image : i == 1 ? dst.image : plain[i - 2].image, .subresourceRange = range};
+      VkImageSubresourceRange const both = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 2, 0, 2};
+      for (uint32_t i = 0; i < 3 + samples; ++i) {
+         VkImageMemoryBarrier const to = {.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, .newLayout = VK_IMAGE_LAYOUT_GENERAL, .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .image = i == 2 + samples ? resolved : i == 0 ? src.image : i == 1 ? dst.image : plain[i - 2].image, .subresourceRange = i == 2 + samples ? both : range};
          vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, NULL, 0, NULL, 1, &to);
       }
       VkClearColorValue const grey = {.float32 = {CLEAR / 255.0f, CLEAR / 255.0f, CLEAR / 255.0f, 1}};
       vkCmdClearColorImage(cb, src.image, VK_IMAGE_LAYOUT_GENERAL, &grey, 1, &range);
       vkCmdClearColorImage(cb, dst.image, VK_IMAGE_LAYOUT_GENERAL, &grey, 1, &range);
+      vkCmdClearColorImage(cb, resolved, VK_IMAGE_LAYOUT_GENERAL, &grey, 1, &both);
       wait_for_all(cb);
       VkRenderPassBeginInfo rbi = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .renderPass = pass, .framebuffer = fb, .renderArea = {{0, 0}, {W, H}}};
       vkCmdBeginRenderPass(cb, &rbi, VK_SUBPASS_CONTENTS_INLINE);
@@ -198,6 +211,8 @@ int main(void)
       wait_for_all(cb);
       VkImageCopy const copy = {.srcSubresource = layers, .srcOffset = {SX, SY, 0}, .dstSubresource = layers, .dstOffset = {DX, DY, 0}, .extent = {CW, CH, 1}};
       vkCmdCopyImage(cb, src.image, VK_IMAGE_LAYOUT_GENERAL, dst.image, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
+      VkImageResolve const resolve = {.srcSubresource = layers, .srcOffset = {SX, SY, 0}, .dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 1, 1, 1}, .dstOffset = {DX, DY, 0}, .extent = {CW, CH, 1}};
+      vkCmdResolveImage(cb, src.image, VK_IMAGE_LAYOUT_GENERAL, resolved, VK_IMAGE_LAYOUT_GENERAL, 1, &resolve);
       wait_for_all(cb);
       for (int32_t s = 0; s < (int32_t)samples; ++s) {
          rbi.renderPass = plain_pass;
@@ -214,6 +229,8 @@ int main(void)
          VkBufferImageCopy const out = {.bufferOffset = 4 * W * H * s, .imageSubresource = layers, .imageExtent = {W, H, 1}};
          vkCmdCopyImageToBuffer(cb, plain[s].image, VK_IMAGE_LAYOUT_GENERAL, buffer, 1, &out);
       }
+      VkBufferImageCopy const out = {.bufferOffset = 4 * W * H * 8, .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 1, 0, 2}, .imageExtent = {W, H, 1}};
+      vkCmdCopyImageToBuffer(cb, resolved, VK_IMAGE_LAYOUT_GENERAL, buffer, 1, &out);
       wait_for_all(cb);
       MUST(vkEndCommandBuffer(cb));
       VkFenceCreateInfo const fci = {.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
@@ -235,6 +252,20 @@ int main(void)
                }
             }
       printf("%s  %u samples: %d of %d wrong\n", wrong ? "FAIL" : "ok  ", samples, wrong, (int)samples * W * H);
+      failed += wrong != 0;
+      wrong = 0;
+      for (int layer = 0; layer < 2; ++layer)
+         for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x) {
+               int const in = layer == 1 && x >= DX && x < DX + CW && y >= DY && y < DY + CH;
+               /* The average of the samples' 1 to `samples` ends in a half: either way it's rounded will do. */
+               int const want[3] = {in ? x - DX + SX : CLEAR, in ? y - DY + SY : CLEAR, in ? (int)samples / 2 : CLEAR};
+               uint8_t const * got = bytes[8 + layer][y][x];
+               if (got[0] != want[0] || got[1] != want[1] || (got[2] != want[2] && !(in && got[2] == want[2] + 1))) {
+                  if (++wrong <= 6) printf("      resolved, layer %d at %d,%d: %d %d %d, not %d %d %d\n", layer, x, y, got[0], got[1], got[2], want[0], want[1], want[2]);
+               }
+            }
+      printf("%s  %u samples, resolved: %d of %d wrong\n", wrong ? "FAIL" : "ok  ", samples, wrong, 2 * W * H);
       failed += wrong != 0;
    }
    printf(failed ? "FAILED\n" : "PASSED\n");
