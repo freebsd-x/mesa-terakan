@@ -32,6 +32,7 @@
 #include "util/macros.h"
 #include "util/u_endian.h"
 #include "util/u_math.h"
+#include "vulkan/util/vk_format.h"
 
 #include <assert.h>
 #include <math.h>
@@ -352,29 +353,18 @@ struct terakan_meta_shader const terakan_meta_clear_color_ps = {
    .kcache_used = BITFIELD_BIT(TERAKAN_KCACHE_BUFFER_PUSH_CONSTANTS),
 };
 
-VKAPI_ATTR void VKAPI_CALL
-terakan_vk_CmdClearColorImage(VkCommandBuffer const commandBuffer, VkImage const imageHandle,
-                              UNUSED VkImageLayout const imageLayout,
-                              VkClearColorValue const * const pColor, uint32_t const rangeCount,
-                              VkImageSubresourceRange const * const pRanges)
+/* Writes the bytes of one texel block, `clear_value`, everywhere in the ranges of one of the surfaces
+ * of the image, through the color buffer.
+ */
+static void
+terakan_meta_clear_image_surface(struct terakan_gfx_command_writer * const command_writer,
+                                 struct terakan_vk_image const * const image,
+                                 struct terakan_image_surface const * const surface,
+                                 VkImageAspectFlagBits const aspect,
+                                 uint8_t const clear_value[static sizeof(uint32_t) * 4],
+                                 uint32_t const rangeCount,
+                                 VkImageSubresourceRange const * const pRanges)
 {
-   struct terakan_vk_image const * const image = terakan_vk_image_from_handle(imageHandle);
-
-   /* VUID-vkCmdClearColorImage-aspectMask-02498: "The VkImageSubresourceRange::aspectMask members
-    * of the elements of the pRanges array must each only include VK_IMAGE_ASPECT_COLOR_BIT"
-    */
-   int const surface_index =
-      terakan_vk_image_aspect_surface_index(image->vk.aspects, VK_IMAGE_ASPECT_COLOR_BIT);
-   if (unlikely(surface_index < 0)) {
-      return;
-   }
-   struct terakan_image_surface const * const surface = &image->surface_set.aspects[surface_index];
-
-   /* TODO(Triang3l): 3x-expanded format clearing. */
-   if (unlikely(TERASCALE_FORMATS_EXPAND_3X & BITFIELD64_BIT(surface->format.format))) {
-      return;
-   }
-
    struct terakan_image_descriptor_create_info image_descriptor_create_info = {
       .surface = surface,
       .view_format = terakan_meta_transfer_image_block_format(
@@ -392,9 +382,6 @@ terakan_vk_CmdClearColorImage(VkCommandBuffer const commandBuffer, VkImage const
       image_descriptor_create_info.view_format.host_endian_swap = surface->format.host_endian_swap;
    }
 #endif
-
-   struct terakan_gfx_command_writer * const command_writer =
-      terakan_vk_command_buffer_from_handle(commandBuffer)->core.command_writer.gfx;
 
    /* Prior to R9xx, the rasterization sample count is also the sample count, and thus the memory
     * layout, of the render targets: with 1 sample, only a part of a multisampled image is cleared.
@@ -424,8 +411,6 @@ terakan_vk_CmdClearColorImage(VkCommandBuffer const commandBuffer, VkImage const
       return;
    }
 
-   uint8_t clear_value[sizeof(uint32_t) * 4] = {};
-   terascale_format_pack_color(surface->format, pColor->uint32, clear_value);
    if (image_descriptor_create_info.view_format.number_type == TERASCALE_FORMAT_NUMBER_TYPE_UNORM) {
       /* Writing via a 8 bits per channel unorm format for 16bpc export to be usable. */
       assert(image_descriptor_create_info.view_format.format == TERASCALE_FORMAT_INDEX_8 ||
@@ -448,6 +433,9 @@ terakan_vk_CmdClearColorImage(VkCommandBuffer const commandBuffer, VkImage const
 
    for (uint32_t range_index = 0; range_index < rangeCount; ++range_index) {
       VkImageSubresourceRange const * const range = &pRanges[range_index];
+      if (!(range->aspectMask & aspect)) {
+         continue;
+      }
 
       /* Perform `VK_REMAINING_*` handling and sanitization for the mip range, and for the array
        * layer range for non-3D images. For 3D, the slice count will be set later for the actual mip
@@ -512,6 +500,36 @@ terakan_vk_CmdClearColorImage(VkCommandBuffer const commandBuffer, VkImage const
 }
 
 VKAPI_ATTR void VKAPI_CALL
+terakan_vk_CmdClearColorImage(VkCommandBuffer const commandBuffer, VkImage const imageHandle,
+                              UNUSED VkImageLayout const imageLayout,
+                              VkClearColorValue const * const pColor, uint32_t const rangeCount,
+                              VkImageSubresourceRange const * const pRanges)
+{
+   struct terakan_vk_image const * const image = terakan_vk_image_from_handle(imageHandle);
+
+   /* VUID-vkCmdClearColorImage-aspectMask-02498: "The VkImageSubresourceRange::aspectMask members
+    * of the elements of the pRanges array must each only include VK_IMAGE_ASPECT_COLOR_BIT"
+    */
+   int const surface_index =
+      terakan_vk_image_aspect_surface_index(image->vk.aspects, VK_IMAGE_ASPECT_COLOR_BIT);
+   if (unlikely(surface_index < 0)) {
+      return;
+   }
+   struct terakan_image_surface const * const surface = &image->surface_set.aspects[surface_index];
+
+   /* TODO(Triang3l): 3x-expanded format clearing. */
+   if (unlikely(TERASCALE_FORMATS_EXPAND_3X & BITFIELD64_BIT(surface->format.format))) {
+      return;
+   }
+
+   uint8_t clear_value[sizeof(uint32_t) * 4] = {};
+   terascale_format_pack_color(surface->format, pColor->uint32, clear_value);
+   terakan_meta_clear_image_surface(
+      terakan_vk_command_buffer_from_handle(commandBuffer)->core.command_writer.gfx, image, surface,
+      VK_IMAGE_ASPECT_COLOR_BIT, clear_value, rangeCount, pRanges);
+}
+
+VKAPI_ATTR void VKAPI_CALL
 terakan_vk_CmdClearDepthStencilImage(VkCommandBuffer const commandBuffer, VkImage const imageHandle,
                                      UNUSED VkImageLayout const imageLayout,
                                      VkClearDepthStencilValue const * const pDepthStencil,
@@ -522,15 +540,9 @@ terakan_vk_CmdClearDepthStencilImage(VkCommandBuffer const commandBuffer, VkImag
 
    /* Cleared by drawing into the image as the depth / stencil buffer, like
     * `terakan_vk_CmdClearAttachments` does, but for every mip level and layer of each range, and
-    * outside a render pass instance.
-    *
-    * TODO: Images that have a depth / stencil format, but can't be used as a depth / stencil
-    * attachment (DB has requirements for images beyond those of TC and CB), are not cleared.
+    * outside a render pass instance. Images that are not for use as a depth / stencil attachment (DB
+    * has requirements for images beyond those of TC and CB) are cleared through the color buffer.
     */
-   if (unlikely(!(image->vk.usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT))) {
-      return;
-   }
-
    struct terakan_gfx_command_writer * const command_writer =
       terakan_vk_command_buffer_from_handle(commandBuffer)->core.command_writer.gfx;
 
@@ -546,6 +558,31 @@ terakan_vk_CmdClearDepthStencilImage(VkCommandBuffer const commandBuffer, VkImag
       (image->vk.aspects & VK_IMAGE_ASPECT_STENCIL_BIT) && stencil_surface_index >= 0
          ? &image->surface_set.aspects[stencil_surface_index]
          : NULL;
+
+   if (!(image->vk.usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)) {
+      if (depth_surface != NULL) {
+         enum pipe_format const depth_format =
+            vk_format_to_pipe_format(vk_format_depth_only(image->vk.format));
+         bool const is_float = depth_format == PIPE_FORMAT_Z32_FLOAT;
+         float const depth =
+            is_float && terakan_gfx_command_writer_device(command_writer)
+                           ->vk.enabled_extensions.EXT_depth_range_unrestricted
+               ? pDepthStencil->depth
+               : CLAMP(pDepthStencil->depth, 0.0f, 1.0f);
+         uint8_t clear_value[sizeof(uint32_t) * 4] = {};
+         util_format_pack_z_float(depth_format, clear_value, &depth, 1);
+         terakan_meta_clear_image_surface(command_writer, image, depth_surface,
+                                          VK_IMAGE_ASPECT_DEPTH_BIT, clear_value, rangeCount,
+                                          pRanges);
+      }
+      if (stencil_surface != NULL) {
+         uint8_t const clear_value[sizeof(uint32_t) * 4] = {(uint8_t)pDepthStencil->stencil};
+         terakan_meta_clear_image_surface(command_writer, image, stencil_surface,
+                                          VK_IMAGE_ASPECT_STENCIL_BIT, clear_value, rangeCount,
+                                          pRanges);
+      }
+      return;
+   }
 
    struct terakan_image_descriptor_create_info image_descriptor_create_info = {
       .surface = depth_surface,
@@ -579,6 +616,13 @@ terakan_vk_CmdClearDepthStencilImage(VkCommandBuffer const commandBuffer, VkImag
          },
    };
    terakan_meta_config_draw_begin(command_writer, &meta_begin_options);
+   /* `CB_TARGET_MASK` must be zeroed even with the color buffer disabled, so the kernel driver doesn't
+    * validate what is bound, which may be UAVs of a dispatch, as RTVs using the previous mask.
+    */
+   terakan_app_config_draw_set_pending(
+      &command_writer->app_config_draw,
+      TERAKAN_APP_CONFIG_DRAW_ENTRY_CB_COLOR_RTV_AND_BLEND_CONTROL);
+   terakan_hw_config_draw_set_cb_target_mask(&command_writer->hw_config_draw, 0b0);
    terakan_meta_config_draw_set_sq_pgm_vs(command_writer, TERAKAN_META_SHADER_CLEAR_DEPTH_VS);
    terakan_meta_config_draw_set_sq_pgm_ps(command_writer, TERAKAN_META_SHADER_DUMMY_OPAQUE_PS);
 

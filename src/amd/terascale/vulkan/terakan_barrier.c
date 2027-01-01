@@ -153,7 +153,12 @@ terakan_barrier_get_src_actions(struct terakan_gfx_command_writer const * const 
             actions |= TERAKAN_BARRIER_ACTION_FLUSH_INV_CB_RTV_DATA |
                        TERAKAN_BARRIER_ACTION_FLUSH_INV_CB_RTV_META;
          }
-         /* TODO(Triang3l): Depth/stencil clear actions. */
+         if (for_depth_stencil_image) {
+            /* As the depth / stencil buffer, or, if the image is not for that, as a color one. */
+            actions |= TERAKAN_BARRIER_ACTION_FLUSH_INV_DB_DATA |
+                       TERAKAN_BARRIER_ACTION_FLUSH_INV_DB_META |
+                       TERAKAN_BARRIER_ACTION_FLUSH_INV_CB_RTV_DATA;
+         }
       }
    }
 
