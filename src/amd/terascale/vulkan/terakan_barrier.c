@@ -140,13 +140,12 @@ terakan_barrier_get_src_actions(struct terakan_gfx_command_writer const * const 
             actions |= command_writer->post_depth_stencil_image_copy_write_barrier_actions;
          }
       }
-      /* TODO(Triang3l): Resolve actions. */
-      if (src_stages & VK_PIPELINE_STAGE_2_BLIT_BIT) {
-         if (for_color_image) {
+      if (src_stages & (VK_PIPELINE_STAGE_2_BLIT_BIT | VK_PIPELINE_STAGE_2_RESOLVE_BIT)) {
+         /* Depth / stencil images are blitted to as color ones too. */
+         if (for_color_image || for_depth_stencil_image) {
             actions |= TERAKAN_BARRIER_ACTION_FLUSH_INV_CB_RTV_DATA |
                        TERAKAN_BARRIER_ACTION_FLUSH_INV_CB_RTV_META;
          }
-         /* TODO(Triang3l): Depth/stencil blit actions. */
       }
       if (src_stages & VK_PIPELINE_STAGE_2_CLEAR_BIT) {
          if (for_color_image) {
@@ -249,7 +248,12 @@ terakan_barrier_get_dst_actions(struct terakan_gfx_command_writer const * const 
             actions |= TERAKAN_BARRIER_ACTION_FLUSH_INV_CB_UAV;
          }
       }
-      /* TODO(Triang3l): Depth/stencil actions. */
+      if (image_aspects & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)) {
+         /* Written as the depth / stencil buffer or as a color one: see the source actions. */
+         actions |= TERAKAN_BARRIER_ACTION_FLUSH_INV_CB_RTV_DATA |
+                    TERAKAN_BARRIER_ACTION_FLUSH_INV_DB_DATA |
+                    TERAKAN_BARRIER_ACTION_FLUSH_INV_DB_META;
+      }
    }
 
    if ((dst_access &

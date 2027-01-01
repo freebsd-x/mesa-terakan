@@ -21,7 +21,7 @@
  * IN THE SOFTWARE.
  */
 
-/* Multisampled color attachment resolving at the end of a render pass, by a pixel shader that
+/* Multisampled color image resolving, by itself and at the end of a render pass, by a pixel shader that
  * fetches every sample of the pixel and exports their average (or, for integer formats and
  * `VK_RESOLVE_MODE_SAMPLE_ZERO_BIT`, sample 0 alone).
  *
@@ -39,21 +39,39 @@
 #include "terakan_meta_impl.h"
 
 #include "terakan_barrier.h"
+#include "terakan_vk_command_buffer.h"
+#include "terakan_vk_entrypoints.h"
 #include "terakan_vk_image.h"
 
 #include "util/macros.h"
+#include "vk_format.h"
 
 #include <assert.h>
+
+enum {
+   /* In pixels, signed. */
+   TERAKAN_META_RESOLVE_CONST_SRC_MINUS_DST_OFFSET_X,
+   TERAKAN_META_RESOLVE_CONST_SRC_MINUS_DST_OFFSET_Y,
+
+   TERAKAN_META_RESOLVE_CONSTS_COUNT,
+};
 
 /* R0 on entry (as in `terakan_meta_copy_image_ps`): XY - the fixed-point position, Z - the array
  * layer relative to the first one of the views (the instance index from
  * `terakan_meta_position_and_layer_from_index_vs`).
  *
- * The address of sample `i` (1 and up) is prepared in R`i`: R0.XYZ, and `i` in W. Sample 0 is
+ * First, the offset of the source from the destination is added to R0.XY. Then
+ * the address of sample `i` (1 and up) is prepared in R`i`: R0.XYZ, and `i` in W. Sample 0 is
  * fetched from R0 with a zero W swizzle. Every sample is fetched to the register its address was
  * in.
  */
 
+/* 2 instruction slots. Cycle 0: X = R0, Y = R0. */
+#define TERAKAN_META_RESOLVE_OFFSET                                                                \
+   TERAKAN_KCACHE_DWORD_WORD0_SRC1(0, TERAKAN_META_RESOLVE_CONST_SRC_MINUS_DST_OFFSET_X) |         \
+      TERAKAN_SHADER_OP2(false, 0, 'X', ADD_INT, EG, 0, 'X', 0, 0, VEC_012),                       \
+      TERAKAN_KCACHE_DWORD_WORD0_SRC1(0, TERAKAN_META_RESOLVE_CONST_SRC_MINUS_DST_OFFSET_Y) |      \
+         TERAKAN_SHADER_OP2(true, 0, 'Y', ADD_INT, EG, 0, 'Y', 0, 0, VEC_012)
 /* 4 instruction slots. Cycle 0: X = R0, Y = R0, Z = R0. */
 #define TERAKAN_META_RESOLVE_ADDRESS_XYZ(i)                                                        \
    TERAKAN_SHADER_OP1(false, i, 'X', MOV, EG, 0, 'X', VEC_012),                                    \
@@ -110,8 +128,12 @@
  * (as in the other meta shaders).
  */
 #define TERAKAN_META_RESOLVE_CF_ADDRESSES(alu_addr, alu_slots)                                     \
-   S_SQ_CF_WORD0_ADDR(alu_addr), S_SQ_CF_ALU_WORD1_COUNT((alu_slots) - 1) |                        \
-                                    EG_V_SQ_CF_ALU_WORD1_SQ_CF_INST_ALU
+   S_SQ_CF_WORD0_ADDR(alu_addr) |                                                                  \
+      S_SQ_CF_ALU_WORD0_KCACHE_BANK0(TERAKAN_KCACHE_BUFFER_PUSH_CONSTANTS) |                       \
+      S_SQ_CF_ALU_WORD0_KCACHE_MODE0(V_SQ_CF_KCACHE_LOCK_1),                                       \
+      S_SQ_CF_ALU_WORD1_KCACHE_ADDR0(                                                              \
+         TERAKAN_KCACHE_DWORD_LINE(TERAKAN_META_RESOLVE_CONST_SRC_MINUS_DST_OFFSET_X)) |           \
+         S_SQ_CF_ALU_WORD1_COUNT((alu_slots) - 1) | EG_V_SQ_CF_ALU_WORD1_SQ_CF_INST_ALU
 #define TERAKAN_META_RESOLVE_CF_FETCHES(tex_addr, samples)                                         \
    S_SQ_CF_WORD0_ADDR(tex_addr), S_SQ_CF_WORD1_COUNT((samples) - 1) | S_SQ_CF_WORD1_BARRIER(true) |\
                                     EG_V_SQ_CF_WORD1_SQ_CF_INST_TEX
@@ -134,15 +156,15 @@
  * (after the padding where one is needed) the fetches, then the average.
  */
 
-#define TERAKAN_META_RESOLVE_2X_ADDRESS_SLOTS 4
-#define TERAKAN_META_RESOLVE_2X_ADDRESSES     TERAKAN_META_RESOLVE_ADDRESS_1
+#define TERAKAN_META_RESOLVE_2X_ADDRESS_SLOTS (2 + 4)
+#define TERAKAN_META_RESOLVE_2X_ADDRESSES     TERAKAN_META_RESOLVE_OFFSET, TERAKAN_META_RESOLVE_ADDRESS_1
 #define TERAKAN_META_RESOLVE_2X_FETCHES       TERAKAN_META_RESOLVE_FETCH_0, TERAKAN_META_RESOLVE_FETCH_I(1)
 #define TERAKAN_META_RESOLVE_2X_AVERAGE_SLOTS (4 + 4)
 #define TERAKAN_META_RESOLVE_2X_AVERAGE       TERAKAN_META_RESOLVE_ADD(0, 1), TERAKAN_META_RESOLVE_HALVE
 
-#define TERAKAN_META_RESOLVE_4X_ADDRESS_SLOTS (4 + 5 * 2)
+#define TERAKAN_META_RESOLVE_4X_ADDRESS_SLOTS (2 + 4 + 5 * 2)
 #define TERAKAN_META_RESOLVE_4X_ADDRESSES                                                          \
-   TERAKAN_META_RESOLVE_ADDRESS_1, TERAKAN_META_RESOLVE_ADDRESS(2), TERAKAN_META_RESOLVE_ADDRESS(3)
+   TERAKAN_META_RESOLVE_OFFSET, TERAKAN_META_RESOLVE_ADDRESS_1, TERAKAN_META_RESOLVE_ADDRESS(2), TERAKAN_META_RESOLVE_ADDRESS(3)
 #define TERAKAN_META_RESOLVE_4X_FETCHES                                                            \
    TERAKAN_META_RESOLVE_FETCH_0, TERAKAN_META_RESOLVE_FETCH_I(1),                                  \
       TERAKAN_META_RESOLVE_FETCH_I(2), TERAKAN_META_RESOLVE_FETCH_I(3)
@@ -151,9 +173,9 @@
    TERAKAN_META_RESOLVE_ADD(0, 1), TERAKAN_META_RESOLVE_ADD(2, 3), TERAKAN_META_RESOLVE_ADD(0, 2), \
       TERAKAN_META_RESOLVE_SCALE(0x3E800000 /* 0.25f */)
 
-#define TERAKAN_META_RESOLVE_8X_ADDRESS_SLOTS (4 + 5 * 6)
+#define TERAKAN_META_RESOLVE_8X_ADDRESS_SLOTS (2 + 4 + 5 * 6)
 #define TERAKAN_META_RESOLVE_8X_ADDRESSES                                                          \
-   TERAKAN_META_RESOLVE_ADDRESS_1, TERAKAN_META_RESOLVE_ADDRESS(2),                                \
+   TERAKAN_META_RESOLVE_OFFSET, TERAKAN_META_RESOLVE_ADDRESS_1, TERAKAN_META_RESOLVE_ADDRESS(2),                                \
       TERAKAN_META_RESOLVE_ADDRESS(3), TERAKAN_META_RESOLVE_ADDRESS(4),                            \
       TERAKAN_META_RESOLVE_ADDRESS(5), TERAKAN_META_RESOLVE_ADDRESS(6),                            \
       TERAKAN_META_RESOLVE_ADDRESS(7)
@@ -218,20 +240,28 @@ TERAKAN_META_RESOLVE_PROGRAMS(terakan_meta_resolve_8x_ps, 8, TERAKAN_META_RESOLV
                               TERAKAN_META_RESOLVE_8X_AVERAGE_SLOTS,
                               TERAKAN_META_RESOLVE_8X_AVERAGE);
 
-/* Sample 0 alone: the fetch (at 2: an even slot in both), and the export. */
+/* Sample 0 alone: the offset, the fetch (at an even slot in both), and the export. */
 static uint32_t const terakan_meta_resolve_sample_zero_ps_r8xx[] = {
-   TERAKAN_META_RESOLVE_CF_FETCHES(2, 1),
+   TERAKAN_META_RESOLVE_CF_ADDRESSES(4, 2),
+   TERAKAN_META_RESOLVE_CF_FETCHES(6, 1),
    TERAKAN_META_RESOLVE_CF_EXPORT(true),
+   0,
+   0,
+   TERAKAN_META_RESOLVE_OFFSET,
    TERAKAN_META_RESOLVE_FETCH_0,
 };
+static_assert(ARRAY_SIZE(terakan_meta_resolve_sample_zero_ps_r8xx) == 2 * (6 + 2),
+              "The clauses aren't where their control flow instructions say");
 static uint32_t const terakan_meta_resolve_sample_zero_ps_r9xx[] = {
-   TERAKAN_META_RESOLVE_CF_FETCHES(4, 1),
+   TERAKAN_META_RESOLVE_CF_ADDRESSES(4, 2),
+   TERAKAN_META_RESOLVE_CF_FETCHES(6, 1),
    TERAKAN_META_RESOLVE_CF_EXPORT(false),
    TERAKAN_SHADER_CF_END_R9XX,
-   0,
-   0,
+   TERAKAN_META_RESOLVE_OFFSET,
    TERAKAN_META_RESOLVE_FETCH_0,
 };
+static_assert(ARRAY_SIZE(terakan_meta_resolve_sample_zero_ps_r9xx) == 2 * (6 + 2),
+              "The clauses aren't where their control flow instructions say");
 
 #define TERAKAN_META_RESOLVE_STATIC_REGISTERS(gprs)                                                \
    {                                                                                               \
@@ -270,6 +300,7 @@ static uint32_t const terakan_meta_resolve_sample_zero_ps_r9xx[] = {
             .program_size_bytes = sizeof(name##_r9xx),                                             \
             .static_registers = TERAKAN_META_RESOLVE_STATIC_REGISTERS(gprs),                       \
          },                                                                                        \
+      .kcache_used = BITFIELD_BIT(TERAKAN_KCACHE_BUFFER_PUSH_CONSTANTS),                           \
       .primary_meta_srv_used = true,                                                               \
    }
 
@@ -277,6 +308,68 @@ TERAKAN_META_RESOLVE_SHADER(terakan_meta_resolve_sample_zero_ps, 1);
 TERAKAN_META_RESOLVE_SHADER(terakan_meta_resolve_2x_ps, 2);
 TERAKAN_META_RESOLVE_SHADER(terakan_meta_resolve_4x_ps, 4);
 TERAKAN_META_RESOLVE_SHADER(terakan_meta_resolve_8x_ps, 8);
+
+/* Returns whether there is something to resolve from. */
+static bool
+terakan_meta_resolve_shader(VkSampleCountFlagBits const samples, bool const sample_zero,
+                            enum terakan_meta_shader_index * const ps_index_out)
+{
+   switch (samples) {
+   case VK_SAMPLE_COUNT_2_BIT:
+      *ps_index_out = TERAKAN_META_SHADER_RESOLVE_2X_PS;
+      break;
+   case VK_SAMPLE_COUNT_4_BIT:
+      *ps_index_out = TERAKAN_META_SHADER_RESOLVE_4X_PS;
+      break;
+   case VK_SAMPLE_COUNT_8_BIT:
+      *ps_index_out = TERAKAN_META_SHADER_RESOLVE_8X_PS;
+      break;
+   default:
+      /* 1 sample, or more samples than color images can have. */
+      return false;
+   }
+   if (sample_zero) {
+      *ps_index_out = TERAKAN_META_SHADER_RESOLVE_SAMPLE_ZERO_PS;
+   }
+   return true;
+}
+
+static void
+terakan_meta_resolve_begin(struct terakan_gfx_command_writer * const command_writer,
+                           enum terakan_meta_shader_index const ps_index)
+{
+   static struct terakan_meta_config_draw_begin_options const meta_begin_options = {
+      .vgt_primitive_type = V_008958_DI_PT_RECTLIST,
+      .cb_and_db_shader_control_mode =
+         TERAKAN_META_CONFIG_DRAW_BEGIN_CB_MODE_NORMAL_WITH_RTV_AND_DYNAMIC_DB_SHADER_CONTROL,
+      .rasterization = {.enable = true},
+   };
+   terakan_meta_config_draw_begin(command_writer, &meta_begin_options);
+   terakan_meta_config_draw_set_sq_pgm_vs(command_writer,
+                                          TERAKAN_META_SHADER_POSITION_AND_LAYER_FROM_INDEX_VS);
+   terakan_meta_config_draw_set_sq_pgm_ps(command_writer, ps_index);
+}
+
+static void
+terakan_meta_resolve_draw(struct terakan_gfx_command_writer * const command_writer,
+                          struct terakan_bo const * const * const dst_bo,
+                          struct terakan_color_descriptor const * const dst_color,
+                          struct terakan_bo const * const src_bo,
+                          struct terakan_srv_descriptor const * const src_srv,
+                          VkRect2D const dst_area, uint32_t const layer_count)
+{
+   terakan_meta_config_draw_set_cb_rtvs_and_db_shader_control(
+      command_writer, 0xF, dst_bo, dst_color, NULL, TERAKAN_SHADER_DB_SHADER_CONTROL_IDENTITY);
+   terakan_hw_config_sqk_set_srv_fs(&command_writer->hw_config_sqk,
+                                    TERAKAN_SRV_RANGE_IMMEDIATE_CONSTANTS_OR_META_PRIMARY, src_bo,
+                                    src_srv);
+   terakan_meta_draw_rect(command_writer,
+                          terakan_vk_rect_to_screen_rect(
+                             dst_area, (struct terakan_screen_rect){
+                                          .bounds = {[1] = {G_028C78_WIDTH_MAX(dst_color->dim) + 1,
+                                                            G_028C78_HEIGHT_MAX(dst_color->dim) + 1}}}),
+                          layer_count);
+}
 
 void
 terakan_meta_resolve_color_attachment(struct terakan_gfx_command_writer * const command_writer,
@@ -286,22 +379,8 @@ terakan_meta_resolve_color_attachment(struct terakan_gfx_command_writer * const 
                                       uint32_t layer_count, bool const sample_zero)
 {
    enum terakan_meta_shader_index ps_index;
-   switch (src_view->vk.image->samples) {
-   case VK_SAMPLE_COUNT_2_BIT:
-      ps_index = TERAKAN_META_SHADER_RESOLVE_2X_PS;
-      break;
-   case VK_SAMPLE_COUNT_4_BIT:
-      ps_index = TERAKAN_META_SHADER_RESOLVE_4X_PS;
-      break;
-   case VK_SAMPLE_COUNT_8_BIT:
-      ps_index = TERAKAN_META_SHADER_RESOLVE_8X_PS;
-      break;
-   default:
-      /* Nothing to resolve from (1 sample), or more samples than color images can have. */
+   if (!terakan_meta_resolve_shader(src_view->vk.image->samples, sample_zero, &ps_index)) {
       return;
-   }
-   if (sample_zero) {
-      ps_index = TERAKAN_META_SHADER_RESOLVE_SAMPLE_ZERO_PS;
    }
    if (dst_view->vk.image->samples != VK_SAMPLE_COUNT_1_BIT ||
        !terakan_color_descriptor_is_bound(dst_view->bo, &dst_view->color) ||
@@ -345,29 +424,113 @@ terakan_meta_resolve_color_attachment(struct terakan_gfx_command_writer * const 
                          TERAKAN_BARRIER_ACTION_PARTIAL_FLUSH_CP_THROUGH_PS |
                          TERAKAN_BARRIER_ACTION_INV_TC);
 
-   static struct terakan_meta_config_draw_begin_options const meta_begin_options = {
-      .vgt_primitive_type = V_008958_DI_PT_RECTLIST,
-      .cb_and_db_shader_control_mode =
-         TERAKAN_META_CONFIG_DRAW_BEGIN_CB_MODE_NORMAL_WITH_RTV_AND_DYNAMIC_DB_SHADER_CONTROL,
-      .rasterization = {.enable = true},
+   terakan_meta_resolve_begin(command_writer, ps_index);
+   int32_t const constants[TERAKAN_META_RESOLVE_CONSTS_COUNT] = {};
+   alignas(int32_t) char old_constants[sizeof(constants)];
+   struct terakan_meta_config_push_constants_state constants_state =
+      terakan_meta_config_push_constants_state_init(sizeof(old_constants), old_constants);
+   terakan_meta_config_draw_update_kcache_push_constants(command_writer, &constants_state,
+                                                         constants, false, true);
+   terakan_meta_resolve_draw(command_writer, &dst_view->bo, &dst_color, src_view->bo, &src_srv, area,
+                             layer_count);
+}
+
+/* Unlike for the attachments of a render pass instance, nothing is flushed here: making the source
+ * available to transfers, and what is written here to what follows, is up to the application's
+ * barriers.
+ */
+VKAPI_ATTR void VKAPI_CALL
+terakan_vk_CmdResolveImage2(VkCommandBuffer const commandBuffer,
+                            VkResolveImageInfo2 const * const pResolveImageInfo)
+{
+   struct terakan_gfx_command_writer * const command_writer =
+      terakan_vk_command_buffer_from_handle(commandBuffer)->core.command_writer.gfx;
+   struct terakan_vk_image const * const src_image =
+      terakan_vk_image_from_handle(pResolveImageInfo->srcImage);
+   struct terakan_vk_image const * const dst_image =
+      terakan_vk_image_from_handle(pResolveImageInfo->dstImage);
+
+   /* "If the source format is an integer type [...] a single sample's value is selected". */
+   enum terakan_meta_shader_index ps_index;
+   if (!terakan_meta_resolve_shader(src_image->vk.samples, vk_format_is_int(src_image->vk.format),
+                                    &ps_index) ||
+       dst_image->vk.samples != VK_SAMPLE_COUNT_1_BIT) {
+      return;
+   }
+
+   struct terakan_image_descriptor_create_info dst_descriptor_create_info = {
+      .surface = &dst_image->surface_set.aspects[0],
+      .view_format = dst_image->surface_set.aspects[0].format,
    };
-   terakan_meta_config_draw_begin(command_writer, &meta_begin_options);
-   terakan_meta_config_draw_set_sq_pgm_vs(command_writer,
-                                          TERAKAN_META_SHADER_POSITION_AND_LAYER_FROM_INDEX_VS);
-   terakan_meta_config_draw_set_sq_pgm_ps(command_writer, ps_index);
+   terakan_vk_image_descriptor_create_info_set_image(&dst_descriptor_create_info, dst_image);
+   struct terakan_image_descriptor_create_info src_descriptor_create_info = {
+      .surface = &src_image->surface_set.aspects[0],
+      .view_format = src_image->surface_set.aspects[0].format,
+   };
+   terakan_vk_image_descriptor_create_info_set_image(&src_descriptor_create_info, src_image);
 
-   terakan_meta_config_draw_set_cb_rtvs_and_db_shader_control(
-      command_writer, 0xF, &dst_view->bo, &dst_color, NULL,
-      TERAKAN_SHADER_DB_SHADER_CONTROL_IDENTITY);
+   terakan_meta_resolve_begin(command_writer, ps_index);
 
-   terakan_hw_config_sqk_set_srv_fs(&command_writer->hw_config_sqk,
-                                    TERAKAN_SRV_RANGE_IMMEDIATE_CONSTANTS_OR_META_PRIMARY,
-                                    src_view->bo, &src_srv);
+   int32_t constants[TERAKAN_META_RESOLVE_CONSTS_COUNT] = {};
+   alignas(int32_t) char old_constants[sizeof(constants)];
+   struct terakan_meta_config_push_constants_state constants_state =
+      terakan_meta_config_push_constants_state_init(sizeof(old_constants), old_constants);
 
-   terakan_meta_draw_rect(command_writer,
-                          terakan_vk_rect_to_screen_rect(
-                             area, (struct terakan_screen_rect){
-                                      .bounds = {[1] = {G_028C78_WIDTH_MAX(dst_color.dim) + 1,
-                                                        G_028C78_HEIGHT_MAX(dst_color.dim) + 1}}}),
-                          layer_count);
+   for (uint32_t region_index = 0; region_index < pResolveImageInfo->regionCount; ++region_index) {
+      VkImageResolve2 const * const region = &pResolveImageInfo->pRegions[region_index];
+
+      src_descriptor_create_info.subresource_range = terakan_vk_image_descriptor_subresource_range(
+         region->srcSubresource.mipLevel, 1, region->srcSubresource.baseArrayLayer,
+         region->srcSubresource.layerCount);
+      dst_descriptor_create_info.subresource_range = terakan_vk_image_descriptor_subresource_range(
+         region->dstSubresource.mipLevel, 1,
+         dst_image->extent.is_3d ? (uint32_t)region->dstOffset.z
+                                 : region->dstSubresource.baseArrayLayer,
+         src_descriptor_create_info.subresource_range.max_depth_or_layer_count);
+      /* #MemoryIntegrity */
+      if (unlikely(
+             !terakan_image_descriptor_subresource_range_sanitize(
+                dst_image->extent, &dst_descriptor_create_info.subresource_range, false) ||
+             !terakan_image_descriptor_subresource_range_sanitize(
+                src_image->extent, &src_descriptor_create_info.subresource_range, false))) {
+         continue;
+      }
+      uint16_t layers_left =
+         MIN2(src_descriptor_create_info.subresource_range.max_depth_or_layer_count,
+              dst_descriptor_create_info.subresource_range.max_depth_or_layer_count);
+      src_descriptor_create_info.subresource_range.max_depth_or_layer_count = layers_left;
+
+      struct terakan_srv_descriptor src_srv;
+      if (unlikely(!terakan_image_create_srv_descriptor(&src_descriptor_create_info,
+                                                        V_030000_SQ_TEX_DIM_2D_ARRAY_MSAA, 03210u,
+                                                        &src_srv))) {
+         continue;
+      }
+
+      constants[TERAKAN_META_RESOLVE_CONST_SRC_MINUS_DST_OFFSET_X] =
+         region->srcOffset.x - region->dstOffset.x;
+      constants[TERAKAN_META_RESOLVE_CONST_SRC_MINUS_DST_OFFSET_Y] =
+         region->srcOffset.y - region->dstOffset.y;
+      terakan_meta_config_draw_update_kcache_push_constants(command_writer, &constants_state,
+                                                            constants, false, true);
+
+      while (layers_left != 0) {
+         dst_descriptor_create_info.subresource_range.max_depth_or_layer_count = layers_left;
+         struct terakan_color_descriptor dst_color;
+         uint16_t const layers = terakan_image_create_color_descriptor(
+            &dst_descriptor_create_info, V_028C70_TEXTURE2DARRAY, &dst_color, NULL);
+         if (unlikely(layers == 0)) {
+            break;
+         }
+         terakan_meta_resolve_draw(
+            command_writer, &dst_image->bo, &dst_color, src_image->bo, &src_srv,
+            (VkRect2D){.offset = {.x = region->dstOffset.x, .y = region->dstOffset.y},
+                       .extent = {.width = region->extent.width, .height = region->extent.height}},
+            layers);
+         dst_descriptor_create_info.subresource_range.base_z_or_array_layer += layers;
+         layers_left -= layers;
+         src_srv.srv[5] = (src_srv.srv[5] & C_030014_BASE_ARRAY) |
+                          S_030014_BASE_ARRAY(G_030014_BASE_ARRAY(src_srv.srv[5]) + layers);
+      }
+   }
 }
