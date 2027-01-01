@@ -112,9 +112,11 @@ struct terakan_shader_ring const terakan_shader_rings[TERAKAN_SHADER_RING_INDEX_
       },
 };
 
-/* In a render pass with multiple views, each is drawn with its layer alone bound, so the layer that
- * the rasterizer tells is 0, and the layer of the fragment is its view. Without views, the view index
- * is 0.
+/* For input attachments only: a layer index that the shader reads itself is not changed.
+ *
+ * In a render pass with multiple views, each is drawn with its layer alone bound, so the layer that
+ * the rasterizer tells is 0, and the input attachment is to be fetched from the layer of the view.
+ * Without views, the view index is 0.
  */
 static bool
 terakan_shader_lower_layer_id_with_views_instr(nir_builder * const builder,

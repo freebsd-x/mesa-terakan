@@ -25,6 +25,7 @@
 
 #include "util/macros.h"
 #include "nir_builder.h"
+#include "nir_builtin_builder.h"
 
 #include <assert.h>
 #include <stdbool.h>
@@ -83,6 +84,8 @@ terascale_nir_lower_tex_instr(nir_builder * const builder, nir_tex_instr * const
       nir_src * const tex_coord_src = &tex->src[tex_coord_src_index].src;
 
       if (tex->is_array && tex->op != nir_texop_lod) {
+         progress = true;
+
          /* According to testing on Barts, Turks and Devastator, in the hardware, array texture
           * sampling implicitly uses `Z_FILTER = POINT`, but the layer is selected as if Z was a
           * regular texture coordinate, first converted to fixed-point respecting `TRUNCATE_COORD`,
@@ -297,6 +300,32 @@ terascale_nir_lower_tex_instr(nir_builder * const builder, nir_tex_instr * const
                            cube_zero));
             }
          }
+      }
+
+      if (tex->op == nir_texop_tg4 &&
+          nir_alu_type_get_base_type(tex->dest_type) != nir_type_float) {
+         progress = true;
+
+         /* The hardware forces point filtering for integer formats, and then gathers the footprint
+          * starting from the texel containing the coordinates, rather than from the one that linear
+          * filtering would start from, which is half a texel before them. In the 1...2 range within
+          * the face, a cube map texel has the same size as in the 0...1 range.
+          */
+         nir_def * const half_texel =
+            nir_fmul_imm(builder,
+                         nir_frcp(builder, nir_i2f32(builder, nir_get_texture_size(builder, tex))),
+                         0.5);
+         /* `nir_get_texture_size` moves the cursor to the same place, before the instruction. */
+         nir_def * shifted = tex_coord_src->ssa;
+         unsigned const shifted_components = tex->sampler_dim == GLSL_SAMPLER_DIM_1D ? 1u : 2u;
+         for (unsigned component = 0; component < shifted_components; ++component) {
+            shifted = nir_vector_insert_imm(
+               builder, shifted,
+               nir_fsub(builder, nir_channel(builder, shifted, component),
+                        nir_channel(builder, half_texel, component)),
+               component);
+         }
+         nir_src_rewrite(tex_coord_src, shifted);
       }
    }
 

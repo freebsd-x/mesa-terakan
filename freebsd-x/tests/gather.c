@@ -8,10 +8,13 @@
 #include <vulkan/vulkan.h>
 #include "samples_vert.h"
 #include "gather_frag.h"
+#include "gather_uint_frag.h"
 
 #define MUST(call) do { VkResult r_ = (call); if (r_ != VK_SUCCESS) { printf("FAIL  %s = %d\n", #call, r_); return 2; } } while (0)
 enum { W = 8, H = 8, ONE = 4 * W * H };
-#define FORMAT VK_FORMAT_R8G8B8A8_UNORM
+/* Of whole numbers too: the hardware filters those in another way. */
+static VkFormat format;
+#define FORMAT format
 
 static VkPhysicalDevice physical;
 static VkDevice device;
@@ -126,10 +129,9 @@ int main(void)
    uint8_t (*bytes)[H][W][4];
    MUST(vkMapMemory(device, memory, 0, size, 0, (void **)&bytes));
 
-   for (int i = 0; i < ONE * 5; ++i) ((uint8_t *)bytes)[i] = i < ONE ? i : 7;
 
-   VkShaderModule vert, read;
-   if (make_module(&vert, samples_vert, sizeof(samples_vert)) || make_module(&read, gather_frag, sizeof(gather_frag))) return 2;
+   VkShaderModule vert, reads[2];
+   if (make_module(&vert, samples_vert, sizeof(samples_vert)) || make_module(&reads[0], gather_frag, sizeof(gather_frag)) || make_module(&reads[1], gather_uint_frag, sizeof(gather_uint_frag))) return 2;
    VkDescriptorSetLayoutBinding const bind = {.binding = 0, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT};
    VkDescriptorSetLayoutCreateInfo const slci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 1, .pBindings = &bind};
    VkDescriptorSetLayout set_layout;
@@ -149,10 +151,14 @@ int main(void)
    VkCommandPool commands;
    MUST(vkCreateCommandPool(device, &cpci, NULL, &commands));
 
+   int failed = 0;
+   for (int whole = 0; whole < 2; ++whole) {
+   format = whole ? VK_FORMAT_R8G8B8A8_UINT : VK_FORMAT_R8G8B8A8_UNORM;
+   for (int i = 0; i < ONE * 5; ++i) ((uint8_t *)bytes)[i] = i < ONE ? i : 7;
    VkRenderPass plain_pass;
    if (make_pass(&plain_pass, VK_SAMPLE_COUNT_1_BIT, VK_ATTACHMENT_LOAD_OP_DONT_CARE)) return 2;
    VkPipeline reader;
-   if (make_pipeline(&reader, layout, plain_pass, vert, read, VK_SAMPLE_COUNT_1_BIT, ~0u)) return 2;
+   if (make_pipeline(&reader, layout, plain_pass, vert, reads[whole], VK_SAMPLE_COUNT_1_BIT, ~0u)) return 2;
    VkImageSubresourceLayers const layers = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
    VkImageSubresourceRange const range = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
    struct image picture, plain[4];
@@ -202,7 +208,6 @@ int main(void)
    MUST(vkQueueSubmit(queue, 1, &si, fence));
    VkResult const done = vkWaitForFences(device, 1, &fence, VK_TRUE, 10000000000ull);
    if (done != VK_SUCCESS) { printf("FAIL  it isn't finished after 10 s (%d)\n", done); return 2; }
-   int failed = 0;
    for (int c = 0; c < 4; ++c) {
       int wrong = 0;
       for (int y = 0; y < H; ++y)
@@ -216,8 +221,9 @@ int main(void)
                if (got[i] != want && ++wrong <= 6) printf("      channel %d, pixel %d,%d, texel %d: %d, not %d\n", c, x, y, i, got[i], want);
             }
          }
-      printf("%s  channel %d: %d wrong\n", wrong ? "FAIL" : "ok  ", c, wrong);
+      printf("%s  %s, channel %d: %d wrong\n", wrong ? "FAIL" : "ok  ", whole ? "whole numbers" : "colours", c, wrong);
       failed += wrong != 0;
+   }
    }
    printf(failed ? "FAILED\n" : "PASSED\n");
    return failed != 0;
