@@ -1,5 +1,5 @@
-/* Tries points and lines of other sizes than 1, gl_PointCoord, clip and cull distances, and several
- * draws of one indirect command, on the card (Vulkan 1.0).
+/* Tries points and lines of other sizes than 1, gl_PointCoord, clip and cull distances, and indirect
+ * draws (several of one command if that is offered), on the card (Vulkan 1.0).
  *   cc -o shapes shapes.c -I/usr/local/include -L/usr/local/lib -lvulkan -lm
  */
 #include <math.h>
@@ -113,8 +113,8 @@ int main(void)
    VkDeviceQueueCreateInfo const qci = {.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueCount = 1, .pQueuePriorities = &priority};
    VkPhysicalDeviceFeatures has;
    vkGetPhysicalDeviceFeatures(physical, &has);
-   if (!has.largePoints || !has.wideLines || !has.shaderClipDistance || !has.shaderCullDistance || !has.multiDrawIndirect) { printf("FAIL  not offered\n"); return 2; }
-   VkPhysicalDeviceFeatures const features = {.largePoints = 1, .wideLines = 1, .shaderClipDistance = 1, .shaderCullDistance = 1, .multiDrawIndirect = 1};
+   if (!has.largePoints || !has.wideLines || !has.shaderClipDistance || !has.shaderCullDistance) { printf("FAIL  not offered\n"); return 2; }
+   VkPhysicalDeviceFeatures const features = {.largePoints = 1, .wideLines = 1, .shaderClipDistance = 1, .shaderCullDistance = 1, .multiDrawIndirect = has.multiDrawIndirect};
    VkDeviceCreateInfo const dci = {.pEnabledFeatures = &features, .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .queueCreateInfoCount = 1, .pQueueCreateInfos = &qci};
    MUST(vkCreateDevice(physical, &dci, NULL, &device));
    VkQueue queue;
@@ -136,7 +136,7 @@ int main(void)
    VkShaderModule points_vert, points_frag, clip_vert, clip_frag;
    if (make_module(&points_vert, shapes_points_vert, sizeof(shapes_points_vert)) || make_module(&points_frag, shapes_points_frag, sizeof(shapes_points_frag)) || make_module(&clip_vert, shapes_clip_vert, sizeof(shapes_clip_vert)) || make_module(&clip_frag, shapes_clip_frag, sizeof(shapes_clip_frag))) return 2;
    struct { int32_t kind; float size; } const pushes[8] = {{0, 1}, {0, 2}, {0, 7}, {0, 12}, {1, 1}, {1, 6}, {2, 6}, {3, 0}};
-   static char const * const names[8] = {"points of 1", "points of 2, 4 draws of one command", "points of 7", "points of 12, 4 draws of one command", "a line of 1", "a level line of 6", "an upright line of 6", "clip and cull distances"};
+   static char const * const names[8] = {"points of 1", "points of 2, drawn indirectly", "points of 7", "points of 12, drawn indirectly", "a line of 1", "a level line of 6", "an upright line of 6", "clip and cull distances"};
    VkPushConstantRange const push = {VK_SHADER_STAGE_VERTEX_BIT, 0, 8};
    VkPipelineLayoutCreateInfo const plci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .pushConstantRangeCount = 1, .pPushConstantRanges = &push};
    VkPipelineLayout layout;
@@ -169,7 +169,8 @@ int main(void)
       vkCmdBeginRenderPass(cb, &rbi, VK_SUBPASS_CONTENTS_INLINE);
       vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
       vkCmdPushConstants(cb, layout, VK_SHADER_STAGE_VERTEX_BIT, 0, 8, &pushes[i]);
-      if (i == 1 || i == 3) vkCmdDrawIndirect(cb, buffer, 4 * W * H * 8, 4, 20);
+      if ((i == 1 || i == 3) && has.multiDrawIndirect) vkCmdDrawIndirect(cb, buffer, 4 * W * H * 8, 4, 20);
+      else if (i == 1 || i == 3) for (uint32_t d = 0; d < 4; ++d) vkCmdDrawIndirect(cb, buffer, 4 * W * H * 8 + 20 * d, 1, 20);
       else vkCmdDraw(cb, kind == 0 ? 4 : kind == 3 ? 3 : 2, kind == 3 ? 2 : 1, 0, 0);
       vkCmdEndRenderPass(cb);
    }
