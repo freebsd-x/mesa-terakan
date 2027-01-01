@@ -1,7 +1,8 @@
 /* Tries vkCmdClearDepthStencilImage on the card (Vulkan 1.0): each depth and stencil format, for images
  * that can be drawn to as a depth buffer and for ones that can't, with two sizes (mip levels) and three
  * layers. All is cleared; then one level of one layer again, to other values; then the depth alone and
- * the stencil alone of other parts. Every byte is copied to a buffer and looked at.
+ * the stencil alone of other parts. Those that can be drawn to are then cleared by a render pass for each
+ * layer of the first level, one after the other, as shadow maps are. Every byte is copied to a buffer and looked at.
  *   cc -o clears clears.c -I/usr/local/include -L/usr/local/lib -lvulkan -lm
  */
 #include <math.h>
@@ -117,6 +118,30 @@ int main(void)
          vkCmdClearDepthStencilImage(cb, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &steps[s].value, steps[s].ranges, ranges);
          vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &b);
       }
+      VkRenderPass pass = VK_NULL_HANDLE;
+      VkImageView views[LAYERS] = {VK_NULL_HANDLE};
+      VkFramebuffer framebuffers[LAYERS] = {VK_NULL_HANDLE};
+      if (drawable) {
+         VkAttachmentDescription const a = {.format = formats[f].format, .samples = VK_SAMPLE_COUNT_1_BIT, .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, .storeOp = VK_ATTACHMENT_STORE_OP_STORE, .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, .stencilStoreOp = VK_ATTACHMENT_STORE_OP_STORE, .initialLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, .finalLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL};
+         VkAttachmentReference const ref = {0, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
+         VkSubpassDescription const sub = {.pDepthStencilAttachment = &ref};
+         VkPipelineStageFlags const tests = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
+         VkAccessFlags const use = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+         VkSubpassDependency const around[2] = {{VK_SUBPASS_EXTERNAL, 0, VK_PIPELINE_STAGE_TRANSFER_BIT, tests, VK_ACCESS_TRANSFER_WRITE_BIT, use, 0}, {0, VK_SUBPASS_EXTERNAL, tests, VK_PIPELINE_STAGE_TRANSFER_BIT, use, VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT, 0}};
+         VkRenderPassCreateInfo const rpci = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO, .attachmentCount = 1, .pAttachments = &a, .subpassCount = 1, .pSubpasses = &sub, .dependencyCount = 2, .pDependencies = around};
+         MUST(vkCreateRenderPass(device, &rpci, NULL, &pass));
+         for (uint32_t layer = 0; layer < LAYERS; ++layer) {
+            VkImageViewCreateInfo const vci = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = image, .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = formats[f].format, .subresourceRange = {aspects, 0, 1, layer, 1}};
+            MUST(vkCreateImageView(device, &vci, NULL, &views[layer]));
+            VkFramebufferCreateInfo const fci = {.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .renderPass = pass, .attachmentCount = 1, .pAttachments = &views[layer], .width = W, .height = H, .layers = 1};
+            MUST(vkCreateFramebuffer(device, &fci, NULL, &framebuffers[layer]));
+            VkClearValue const value = {.depthStencil = {0.125f * (float)(layer + 1), 31 + layer}};
+            want[0][layer] = value.depthStencil;
+            VkRenderPassBeginInfo const rbi = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .renderPass = pass, .framebuffer = framebuffers[layer], .renderArea = {{0, 0}, {W, H}}, .clearValueCount = 1, .pClearValues = &value};
+            vkCmdBeginRenderPass(cb, &rbi, VK_SUBPASS_CONTENTS_INLINE);
+            vkCmdEndRenderPass(cb);
+         }
+      }
       b.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
       b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
       vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &b);
@@ -153,6 +178,11 @@ int main(void)
       failures += wrong;
       ++tried;
       vkFreeCommandBuffers(device, commands, 1, &cb);
+      for (uint32_t layer = 0; layer < LAYERS; ++layer) {
+         vkDestroyFramebuffer(device, framebuffers[layer], NULL);
+         vkDestroyImageView(device, views[layer], NULL);
+      }
+      vkDestroyRenderPass(device, pass, NULL);
       vkDestroyImage(device, image, NULL);
       vkFreeMemory(device, image_memory, NULL);
    }
