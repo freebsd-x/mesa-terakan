@@ -737,6 +737,9 @@ terakan_physical_device_get_capabilities(
    /* VK_KHR_dedicated_allocation (#128, Vulkan 1.1). */
    extensions_out->KHR_dedicated_allocation = true;
 
+   /* VK_KHR_get_memory_requirements2 (#147, Vulkan 1.1), which VK_KHR_dedicated_allocation needs. */
+   extensions_out->KHR_get_memory_requirements2 = true;
+
    /* VK_EXT_sample_locations (#144). */
    extensions_out->EXT_sample_locations = true;
    properties_out->sampleLocationSampleCounts = rasterization_sample_counts;
