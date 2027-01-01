@@ -89,6 +89,7 @@ terakan_vk_CmdBeginRendering(VkCommandBuffer const commandBuffer,
    vk_command_buffer->multiview_.binding_views = false;
    vk_command_buffer->multiview_.color_attachments = 0;
    vk_command_buffer->multiview_.depth_stencil_bo = NULL;
+   vk_command_buffer->depth_drawn_apart_.image = NULL;
 
    VkSampleCountFlagBits db_eqaa_ps_iter_least_fragments_r9xx = VK_SAMPLE_COUNT_16_BIT;
 
@@ -190,6 +191,20 @@ terakan_vk_CmdBeginRendering(VkCommandBuffer const commandBuffer,
          depth_stencil_attachment_descriptor.view =
             (depth_stencil_attachment_descriptor.view & C_028008_SLICE_MAX) |
             S_028008_SLICE_MAX(depth_stencil_layer_start + layer_count_minus_1);
+
+         if (depth_bound && depth_stencil_attachment_view->depth_is_drawn_apart) {
+            struct terakan_vk_image const * const image =
+               container_of(depth_stencil_attachment_view->vk.image, struct terakan_vk_image, vk);
+            uint8_t const level = (uint8_t)depth_stencil_attachment_view->vk.base_mip_level;
+            vk_command_buffer->depth_drawn_apart_.image = image;
+            vk_command_buffer->depth_drawn_apart_.level = level;
+            vk_command_buffer->depth_drawn_apart_.first_layer = (uint16_t)depth_stencil_layer_start;
+            vk_command_buffer->depth_drawn_apart_.layer_count = (uint16_t)(layer_count_minus_1 + 1);
+            terakan_app_config_draw_set_db_depth_stencil_buffer(config, NULL, NULL);
+            terakan_meta_copy_depth_drawn_apart(command_writer, image, level,
+                                                (uint16_t)depth_stencil_layer_start,
+                                                (uint16_t)(layer_count_minus_1 + 1), false);
+         }
 
          terakan_app_config_draw_set_db_depth_stencil_buffer(
             config, depth_stencil_attachment_view->bo, &depth_stencil_attachment_descriptor);
@@ -336,6 +351,15 @@ terakan_vk_CmdEndRendering(UNUSED VkCommandBuffer const commandBuffer)
    for (unsigned color_attachment_index = 0;
         color_attachment_index < TERAKAN_VK_STATE_MAX_COLOR_ATTACHMENTS; ++color_attachment_index) {
       terakan_app_config_draw_set_cb_color_rtv(config, color_attachment_index, NULL, NULL, NULL);
+   }
+
+   if (vk_command_buffer->depth_drawn_apart_.image != NULL) {
+      terakan_meta_copy_depth_drawn_apart(vk_command_buffer->core.command_writer.gfx,
+                                          vk_command_buffer->depth_drawn_apart_.image,
+                                          vk_command_buffer->depth_drawn_apart_.level,
+                                          vk_command_buffer->depth_drawn_apart_.first_layer,
+                                          vk_command_buffer->depth_drawn_apart_.layer_count, true);
+      vk_command_buffer->depth_drawn_apart_.image = NULL;
    }
 
    /* The multisampled color attachments into their resolve attachments, now that the attachments

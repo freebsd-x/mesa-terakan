@@ -181,11 +181,54 @@ terakan_vk_image_surface_set_compute(VkImageCreateInfo const * const image_creat
          MAX2(surface->alignment_bytes_shr8, surface_set_out->alignment_bytes_shr8);
    }
 
-   /* TODO(Triang3l): Intermediate depth surface for the largest 1D tiled mip whose pitch alignment
-    * is below that of stencil. Need to be careful with maintenance4's requirement that "The size
-    * memory requirement of a buffer or image is never greater than that of another buffer or image
-    * created with a greater or equal size."
-    */
+   if (surface_image_info.combined_depth_bytes_per_sample_for_db != 0u &&
+       surface_image_info.extent.levels > 1) {
+      struct terakan_image_surface const * const depth =
+         &surface_set_out
+             ->aspects[terakan_vk_image_aspect_surface_index(aspects, VK_IMAGE_ASPECT_DEPTH_BIT)];
+      struct terakan_image_surface const * const stencil =
+         &surface_set_out
+             ->aspects[terakan_vk_image_aspect_surface_index(aspects, VK_IMAGE_ASPECT_STENCIL_BIT)];
+      struct terakan_image_surface * const apart = &surface_set_out->depth_drawn_apart;
+      *apart = *depth;
+      apart->offset_in_memory_bytes_shr8 =
+         ALIGN_POT(surface_set_out->size_bytes_shr8, (uint64_t)depth->alignment_bytes_shr8);
+      unsigned const depth_bytes = terascale_format_bytes_per_block[depth->format.format];
+      uint32_t const smallest_stencil_pitch =
+         ((uint32_t)1 << physical_device->tiling_info.pipe_interleave_bytes_log2) / 8u;
+      for (uint8_t level_index = 1; level_index < surface_image_info.extent.levels; ++level_index) {
+         struct terakan_image_surface_level const * const stencil_level =
+            &stencil->levels[level_index];
+         if (depth->levels[level_index].aligned_extent_surfels[0] ==
+             stencil_level->aligned_extent_surfels[0]) {
+            continue;
+         }
+         /* The widths and heights of all levels but the first are powers of two here. */
+         assert(stencil_level->array_mode == V_028C70_ARRAY_1D_TILED_THIN1);
+         assert(stencil_level->aligned_extent_surfels[0] == smallest_stencil_pitch);
+         assert(stencil_level->aligned_extent_surfels[1] <=
+                stencil->levels[1].aligned_extent_surfels[1]);
+         if (surface_set_out->depth_first_drawn_apart_level == 0) {
+            surface_set_out->depth_first_drawn_apart_level = level_index;
+         }
+         struct terakan_image_surface_level * const apart_level = &apart->levels[level_index];
+         *apart_level = *stencil_level;
+         apart_level->offset_in_memory_bytes_shr8 = apart->offset_in_memory_bytes_shr8;
+         apart_level->slice_size_bytes_shr8 = stencil_level->slice_size_bytes_shr8 * depth_bytes;
+      }
+      /* Space for a level as tall as the second with the smallest pitch of the stencil, even if no
+       * level needs it: `maintenance4` requires that "The size memory requirement of a buffer or
+       * image is never greater than that of another buffer or image created with a greater or equal
+       * size". No level needed here has a larger pitch, as then the depth would have the same one.
+       */
+      struct terakan_image_surface_level const * const second_level = &stencil->levels[1];
+      apart->size_bytes_shr8 =
+         ((uint64_t)smallest_stencil_pitch * second_level->aligned_extent_surfels[1] * depth_bytes >>
+          8) *
+         second_level->aligned_extent_surfels[2];
+      surface_set_out->size_bytes_shr8 =
+         apart->offset_in_memory_bytes_shr8 + apart->size_bytes_shr8;
+   }
    /* TODO(Triang3l): Attachment compression metadata. */
 
    return true;
@@ -586,9 +629,16 @@ terakan_vk_CreateImageView(VkDevice const deviceHandle,
        */
       if (image->vk.usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) {
          if (image->vk.aspects & VK_IMAGE_ASPECT_DEPTH_BIT) {
+            uint8_t const first_drawn_apart_level =
+               image->surface_set.depth_first_drawn_apart_level;
+            image_view->depth_is_drawn_apart =
+               first_drawn_apart_level != 0 &&
+               descriptor_create_info.subresource_range.base_mip_level >= first_drawn_apart_level;
             descriptor_create_info.surface =
-               &image->surface_set.aspects[terakan_vk_image_aspect_surface_index(
-                  image->vk.aspects, VK_IMAGE_ASPECT_DEPTH_BIT)];
+               image_view->depth_is_drawn_apart
+                  ? &image->surface_set.depth_drawn_apart
+                  : &image->surface_set.aspects[terakan_vk_image_aspect_surface_index(
+                       image->vk.aspects, VK_IMAGE_ASPECT_DEPTH_BIT)];
             descriptor_create_info.view_format = descriptor_create_info.surface->format;
          } else {
             descriptor_create_info.surface = NULL;

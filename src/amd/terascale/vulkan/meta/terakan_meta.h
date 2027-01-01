@@ -169,6 +169,16 @@ void terakan_meta_resolve_color_attachment(struct terakan_gfx_command_writer * c
                                            VkRect2D area, uint32_t first_layer,
                                            uint32_t layer_count, bool sample_zero);
 
+struct terakan_vk_image;
+
+/* Copies layers of a mip level of the depth of an image to where it is drawn to apart from the
+ * image (see `terakan_vk_image_surface_set::depth_drawn_apart`), or back, with what has to be waited
+ * for and flushed before and after that: must be called when the depth buffer isn't bound.
+ */
+void terakan_meta_copy_depth_drawn_apart(struct terakan_gfx_command_writer * command_writer,
+                                         struct terakan_vk_image const * image, uint8_t level,
+                                         uint16_t first_layer, uint16_t layer_count, bool back);
+
 void terakan_meta_query_copy_init_offsets(VkQueryPipelineStatisticFlags flags,
                                           int8_t * offsets_32_bit_out, int8_t * offsets_64_bit_out);
 

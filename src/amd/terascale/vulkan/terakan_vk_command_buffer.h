@@ -89,6 +89,16 @@ struct terakan_vk_command_buffer {
       struct terakan_depth_stencil_descriptor depth_stencil;
    } multiview_;
 
+   /* The depth attachment, if it is drawn to apart from its image (see
+    * `terakan_vk_image_surface_set::depth_drawn_apart`): what `vkCmdEndRendering` copies back.
+    */
+   struct {
+      struct terakan_vk_image const * image;   /* NULL if it is not. */
+      uint8_t level;
+      uint16_t first_layer;
+      uint16_t layer_count;
+   } depth_drawn_apart_;
+
    struct terakan_command_buffer core;
 };
 

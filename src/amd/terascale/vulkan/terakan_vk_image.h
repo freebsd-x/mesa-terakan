@@ -69,6 +69,16 @@ struct terakan_vk_image_surface_set {
     * fields shared between depth and stencil are the same for the two aspects.
     */
    struct terakan_image_surface aspects[3];
+
+   /* With a combined depth and stencil format and DB usage: from which mip level (0 if none) the
+    * depth has a smaller pitch than the stencil, while the depth buffer has only one pitch for both
+    * (see `terakan_image_alignments_1d_thin`). These levels of the depth are drawn to here instead,
+    * with the pitch of the stencil, all at the same place, as only one is drawn to at a time.
+    * `vkCmdBeginRendering` copies the level here, and `vkCmdEndRendering` copies it back. Only
+    * these elements of `levels` are valid.
+    */
+   uint8_t depth_first_drawn_apart_level;
+   struct terakan_image_surface depth_drawn_apart;
 };
 
 struct terakan_vk_image {
@@ -165,6 +175,8 @@ struct terakan_vk_image_view {
    struct terakan_color_meta_descriptor color_meta;
 
    struct terakan_depth_stencil_descriptor depth_stencil;
+   /* The depth in `depth_stencil` is that of `depth_drawn_apart` of the image. */
+   bool depth_is_drawn_apart;
 };
 
 VK_DEFINE_NONDISP_HANDLE_CASTS(terakan_vk_image_view, vk.base, VkImageView,

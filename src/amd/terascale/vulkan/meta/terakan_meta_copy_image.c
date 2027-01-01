@@ -23,6 +23,7 @@
 
 #include "terakan_meta_impl.h"
 
+#include "terakan_barrier.h"
 #include "terakan_vk_command_buffer.h"
 #include "terakan_vk_entrypoints.h"
 #include "terakan_vk_image.h"
@@ -737,4 +738,96 @@ terakan_vk_CmdCopyImage2(VkCommandBuffer const commandBuffer,
          } while (dst_descriptor_create_info.subresource_range.max_depth_or_layer_count != 0);
       }
    }
+}
+
+void
+terakan_meta_copy_depth_drawn_apart(struct terakan_gfx_command_writer * const command_writer,
+                                    struct terakan_vk_image const * const image,
+                                    uint8_t const level, uint16_t const first_layer,
+                                    uint16_t const layer_count, bool const back)
+{
+   struct terakan_image_surface const * const in_image =
+      &image->surface_set.aspects[terakan_vk_image_aspect_surface_index(
+         image->vk.aspects, VK_IMAGE_ASPECT_DEPTH_BIT)];
+   struct terakan_image_surface const * const apart = &image->surface_set.depth_drawn_apart;
+
+   struct terakan_image_descriptor_create_info dst_descriptor_create_info = {
+      .surface = back ? in_image : apart,
+      .view_format = terakan_meta_transfer_image_block_format(
+         terascale_format_bytes_per_block[in_image->format.format]),
+      .subresource_range = {.base_mip_level = level,
+                            .max_level_count = 1,
+                            .base_z_or_array_layer = first_layer,
+                            .max_depth_or_layer_count = layer_count},
+   };
+   terakan_vk_image_descriptor_create_info_set_image(&dst_descriptor_create_info, image);
+   struct terakan_color_descriptor dst_descriptor;
+   uint16_t const slices = terakan_image_create_color_descriptor(
+      &dst_descriptor_create_info, V_028C70_TEXTURE2DARRAY, &dst_descriptor, NULL);
+
+   /* The texture hardware works out the pitch of all mip levels but the first by itself, so what is
+    * apart is fetched as an image with only one level.
+    */
+   struct terakan_image_descriptor_create_info src_descriptor_create_info =
+      dst_descriptor_create_info;
+   src_descriptor_create_info.surface = back ? apart : in_image;
+   struct terakan_image_surface apart_alone;
+   if (back) {
+      apart_alone = *apart;
+      apart_alone.levels[0] = apart->levels[level];
+      src_descriptor_create_info.surface = &apart_alone;
+      src_descriptor_create_info.image_extent.width =
+         (uint16_t)apart_alone.levels[0].aligned_extent_surfels[0];
+      src_descriptor_create_info.image_extent.height =
+         (uint16_t)apart_alone.levels[0].aligned_extent_surfels[1];
+      src_descriptor_create_info.image_extent.levels = 1;
+      src_descriptor_create_info.subresource_range.base_mip_level = 0;
+   }
+   struct terakan_srv_descriptor src_descriptor;
+   if (unlikely(slices < layer_count ||
+                !terakan_image_create_srv_descriptor(&src_descriptor_create_info,
+                                                     V_030000_SQ_TEX_DIM_2D_ARRAY, 03210u,
+                                                     &src_descriptor))) {
+      return;
+   }
+
+   /* What was drawn to has to be in memory, and not in the texture cache as it was before. */
+   terakan_barrier_emit_actions_unconditionally(
+      command_writer,
+      TERAKAN_BARRIER_ACTION_FLUSH_INV_DB_DATA | TERAKAN_BARRIER_ACTION_FLUSH_INV_DB_META |
+         TERAKAN_BARRIER_ACTION_FLUSH_INV_CB_RTV_DATA |
+         TERAKAN_BARRIER_ACTION_PARTIAL_FLUSH_CP_THROUGH_PS | TERAKAN_BARRIER_ACTION_INV_TC);
+
+   static struct terakan_meta_config_draw_begin_options const meta_begin_options = {
+      .vgt_primitive_type = V_008958_DI_PT_RECTLIST,
+      .cb_and_db_shader_control_mode =
+         TERAKAN_META_CONFIG_DRAW_BEGIN_CB_MODE_NORMAL_WITH_RTV_AND_DYNAMIC_DB_SHADER_CONTROL,
+      .rasterization = {.enable = true},
+   };
+   terakan_meta_config_draw_begin(command_writer, &meta_begin_options);
+   terakan_meta_config_draw_set_sq_pgm_vs(command_writer,
+                                          TERAKAN_META_SHADER_POSITION_AND_LAYER_FROM_INDEX_VS);
+   terakan_meta_config_draw_set_sq_pgm_ps(command_writer, TERAKAN_META_SHADER_COPY_IMAGE_PS);
+   int32_t const constants[TERAKAN_META_COPY_IMAGE_CONSTS_COUNT] = {};
+   alignas(int32_t) char old_constants[sizeof(constants)];
+   struct terakan_meta_config_push_constants_state constants_state =
+      terakan_meta_config_push_constants_state_init(sizeof(old_constants), old_constants);
+   terakan_meta_config_draw_update_kcache_push_constants(command_writer, &constants_state,
+                                                         constants, false, true);
+   terakan_meta_config_draw_set_cb_rtvs_and_db_shader_control(
+      command_writer, 0xF, &image->bo, &dst_descriptor, NULL,
+      TERAKAN_SHADER_DB_SHADER_CONTROL_IDENTITY);
+   terakan_hw_config_sqk_set_srv_fs(&command_writer->hw_config_sqk,
+                                    TERAKAN_SRV_RANGE_IMMEDIATE_CONSTANTS_OR_META_PRIMARY,
+                                    image->bo, &src_descriptor);
+   terakan_meta_draw_rect(
+      command_writer,
+      (struct terakan_screen_rect){.bounds = {[1] = {G_028C78_WIDTH_MAX(dst_descriptor.dim) + 1,
+                                                     G_028C78_HEIGHT_MAX(dst_descriptor.dim) + 1}}},
+      layer_count);
+
+   /* The application's barriers are for the depth buffer, not for this. */
+   terakan_barrier_emit_actions_unconditionally(
+      command_writer, TERAKAN_BARRIER_ACTION_FLUSH_INV_CB_RTV_DATA |
+                         TERAKAN_BARRIER_ACTION_PARTIAL_FLUSH_CP_THROUGH_PS);
 }
