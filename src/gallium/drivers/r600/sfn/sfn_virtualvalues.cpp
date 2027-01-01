@@ -953,7 +953,9 @@ LocalArray::element(size_t offset, PVirtualValue indirect, uint32_t chan)
       public:
          void visit(const Register& value)
          {
-            if (value.has_flag(Register::ssa)) {
+            /* A value that the hardware provides, such as the vertex index, has no
+             * instruction that writes it. */
+            if (value.has_flag(Register::ssa) && !value.parents().empty()) {
                assert(value.parents().size() == 1);
                auto p = (*value.parents().begin())->as_alu();
                if (p && p->can_propagate_src()) {
