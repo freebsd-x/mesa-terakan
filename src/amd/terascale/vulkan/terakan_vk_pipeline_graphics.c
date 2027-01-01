@@ -264,6 +264,12 @@ terakan_vk_pipeline_graphics_pre_rasterization_apply(
          pre_rasterization->pa_su_poly_offset_exact);
    }
 
+   if (BITSET_TEST(pre_rasterization->static_state,
+                   TERAKAN_VK_PIPELINE_GRAPHICS_PRE_RASTERIZATION_STATIC_PA_SU_LINE_CNTL)) {
+      terakan_hw_config_draw_set_pa_su_line_cntl(&command_writer->hw_config_draw,
+                                                 pre_rasterization->pa_su_line_cntl);
+   }
+
    if (BITSET_TEST(
           pre_rasterization->static_state,
           TERAKAN_VK_PIPELINE_GRAPHICS_PRE_RASTERIZATION_STATIC_PA_SC_LINE_STIPPLE_PATTERN)) {
@@ -358,6 +364,13 @@ terakan_vk_pipeline_graphics_pre_rasterization_init(
          pre_rasterization->pa_su_poly_offset_exact = state->rs->depth_bias.exact;
          BITSET_SET(pre_rasterization->static_state,
                     TERAKAN_VK_PIPELINE_GRAPHICS_PRE_RASTERIZATION_STATIC_PA_SU_POLY_OFFSET);
+      }
+
+      if (!BITSET_TEST(state->dynamic, MESA_VK_DYNAMIC_RS_LINE_WIDTH)) {
+         pre_rasterization->pa_su_line_cntl =
+            terakan_vk_state_line_width_pa_su_line_cntl(state->rs->line.width);
+         BITSET_SET(pre_rasterization->static_state,
+                    TERAKAN_VK_PIPELINE_GRAPHICS_PRE_RASTERIZATION_STATIC_PA_SU_LINE_CNTL);
       }
 
       bool const rs_line_stipple_enable_dynamic =

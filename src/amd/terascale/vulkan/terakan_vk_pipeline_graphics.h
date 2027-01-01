@@ -83,6 +83,7 @@ enum terakan_vk_pipeline_graphics_pre_rasterization_static {
    TERAKAN_VK_PIPELINE_GRAPHICS_PRE_RASTERIZATION_STATIC_PA_SC_LINE_STIPPLE_PATTERN,
    TERAKAN_VK_PIPELINE_GRAPHICS_PRE_RASTERIZATION_STATIC_PA_SC_LINE_STIPPLE_ENABLE,
    TERAKAN_VK_PIPELINE_GRAPHICS_PRE_RASTERIZATION_STATIC_PA_SU_POLY_OFFSET,
+   TERAKAN_VK_PIPELINE_GRAPHICS_PRE_RASTERIZATION_STATIC_PA_SU_LINE_CNTL,
 
    TERAKAN_VK_PIPELINE_GRAPHICS_PRE_RASTERIZATION_STATIC_COUNT,
 };
@@ -108,6 +109,8 @@ struct terakan_vk_pipeline_graphics_pre_rasterization {
    struct terakan_screen_rect pa_vport_explicit_scissors[TERAKAN_VK_STATE_MAX_SCISSORS];
 
    uint32_t pa_su_sc_mode_cntl_keep, pa_su_sc_mode_cntl;
+
+   uint32_t pa_su_line_cntl;
 
    /* LINE_PATTERN, REPEAT_COUNT, PATTERN_BIT_ORDER. */
    uint32_t pa_sc_line_stipple_pattern;

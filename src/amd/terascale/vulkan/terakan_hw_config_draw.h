@@ -332,6 +332,8 @@ enum terakan_hw_config_draw_cb_color_control_rop3 : uint8_t {
    ((struct terakan_hw_config_draw_pa_su_poly_offset){})
 
 /* No VkPipelineRasterizationLineStateCreateInfo */
+/* Half of the width, with 4 fractional bits. */
+#define TERAKAN_HW_CONFIG_DRAW_DEFAULT_PA_SU_LINE_CNTL S_028A08_WIDTH(1u << 3)
 #define TERAKAN_HW_CONFIG_DRAW_DEFAULT_PA_SC_LINE_CNTL S_028BDC_DX10_DIAMOND_TEST_ENA(1)
 
 /* VkPipelineMultisampleStateCreateInfo rasterizationSamples = VK_SAMPLE_COUNT_1_BIT
@@ -419,6 +421,7 @@ enum terakan_hw_config_draw_entry {
    TERAKAN_HW_CONFIG_DRAW_ENTRY_PA_SC_MODE_CNTL_1,
    TERAKAN_HW_CONFIG_DRAW_ENTRY_PA_SU_POLY_OFFSET_DB_FMT_CNTL,
    TERAKAN_HW_CONFIG_DRAW_ENTRY_PA_SU_POLY_OFFSET,
+   TERAKAN_HW_CONFIG_DRAW_ENTRY_PA_SU_LINE_CNTL,
    TERAKAN_HW_CONFIG_DRAW_ENTRY_PA_SC_LINE_CNTL,
    TERAKAN_HW_CONFIG_DRAW_ENTRY_PA_SC_AA_CONFIG_SAMPLE_LOCS,
    TERAKAN_HW_CONFIG_DRAW_ENTRY_PA_CL_GB,
@@ -524,6 +527,8 @@ struct terakan_hw_config_draw {
    uint32_t pa_su_poly_offset_db_fmt_cntl_;
 
    struct terakan_hw_config_draw_pa_su_poly_offset pa_su_poly_offset_;
+
+   uint32_t pa_su_line_cntl_;
 
    uint32_t pa_sc_line_cntl_;
 
@@ -967,6 +972,17 @@ terakan_hw_config_draw_set_pa_su_poly_offset(
    }
    config->pa_su_poly_offset_ = value;
    BITSET_SET(config->entries_modified_, TERAKAN_HW_CONFIG_DRAW_ENTRY_PA_SU_POLY_OFFSET);
+}
+
+/* Meta draws are rectangles, so this is set by the application's state directly, without an entry in
+ * `terakan_app_config_draw`.
+ */
+static inline void
+terakan_hw_config_draw_set_pa_su_line_cntl(struct terakan_hw_config_draw * const config,
+                                           uint32_t const value)
+{
+   terakan_hw_config_draw_set_single_register_(config, TERAKAN_HW_CONFIG_DRAW_ENTRY_PA_SU_LINE_CNTL,
+                                               &config->pa_su_line_cntl_, value);
 }
 
 static inline void

@@ -130,6 +130,19 @@ terakan_vk_state_polygon_mode_pa_su_sc_mode_cntl(VkPolygonMode const polygon_mod
    (S_028814_POLY_OFFSET_FRONT_ENABLE(1) | S_028814_POLY_OFFSET_BACK_ENABLE(1) |                   \
     S_028814_POLY_OFFSET_PARA_ENABLE(1))
 
+/* The register has half of the width in 1/16 units. */
+#define TERAKAN_VK_STATE_LINE_WIDTH_GRANULARITY 0.125f
+#define TERAKAN_VK_STATE_MAX_LINE_WIDTH         (UINT16_MAX * TERAKAN_VK_STATE_LINE_WIDTH_GRANULARITY)
+
+static inline uint32_t
+terakan_vk_state_line_width_pa_su_line_cntl(float const line_width)
+{
+   return S_028A08_WIDTH((uint32_t)(CLAMP(line_width, TERAKAN_VK_STATE_LINE_WIDTH_GRANULARITY,
+                                          TERAKAN_VK_STATE_MAX_LINE_WIDTH) /
+                                       TERAKAN_VK_STATE_LINE_WIDTH_GRANULARITY +
+                                    0.5f));
+}
+
 static inline enum terakan_app_config_draw_poly_offset_representation
 terakan_vk_state_depth_bias_poly_offset_representation(
    VkDepthBiasRepresentationEXT const depth_bias_representation)

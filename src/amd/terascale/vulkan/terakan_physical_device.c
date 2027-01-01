@@ -415,13 +415,13 @@ terakan_physical_device_get_capabilities(
    /* TODO(Triang3l): sampleRateShading. */
    features_out->dualSrcBlend = true;
    features_out->logicOp = true;
-   /* TODO(Triang3l): multiDrawIndirect. */
-   /* TODO(Triang3l): drawIndirectFirstInstance. */
+   features_out->multiDrawIndirect = true;
+   features_out->drawIndirectFirstInstance = true;
    features_out->depthClamp = true;
    features_out->depthBiasClamp = true;
    features_out->fillModeNonSolid = true;
-   /* TODO(Triang3l): wideLines. */
-   /* TODO(Triang3l): largePoints. */
+   features_out->wideLines = true;
+   features_out->largePoints = true;
    /* TODO(Triang3l): alphaToOne. */
    features_out->multiViewport = true;
    features_out->samplerAnisotropy = true;
@@ -440,8 +440,8 @@ terakan_physical_device_get_capabilities(
    /* TODO(Triang3l): Possibly shaderImageGatherExtended. */
    /* TODO(Triang3l): Shader storage image format features. */
    /* TODO(Triang3l): Shader binding array dynamic indexing. */
-   /* TODO(Triang3l): shaderClipDistance. */
-   /* TODO(Triang3l): shaderCullDistance. */
+   features_out->shaderClipDistance = true;
+   features_out->shaderCullDistance = true;
    /* TODO(Triang3l): shaderFloat64. */
    /* TODO(Triang3l): shaderResourceMinLod. */
    /* TODO(Triang3l): variableMultisampleRate. */
@@ -607,7 +607,7 @@ terakan_physical_device_get_capabilities(
 
    properties_out->maxDrawIndexedIndexValue = UINT32_MAX;
 
-   /* TODO(Triang3l): maxDrawIndirectCount when indirect drawing is enabled. */
+   properties_out->maxDrawIndirectCount = UINT32_MAX;
 
    properties_out->maxSamplerLodBias = 0x1.0p5f - 0x1.0p-8f;
    properties_out->maxSamplerAnisotropy = 0x1.0p4f;
@@ -676,12 +676,19 @@ terakan_physical_device_get_capabilities(
       properties_out->timestampPeriod = (float)(1e9 / (double)clock_crystal_frequency_hz);
    }
 
-   /* TODO(Triang3l): Maximum clip and cull distances when enabled. */
+   properties_out->maxClipDistances = 8;
+   properties_out->maxCullDistances = 8;
+   properties_out->maxCombinedClipAndCullDistances = 8;
 
    properties_out->discreteQueuePriorities = 2;
 
-   /* TODO(Triang3l): Point size when enabled. */
-   /* TODO(Triang3l): Line width when wide lines are enabled. */
+   /* Half of the size is unsigned with 12 integer and 4 fractional bits, for points too. */
+   properties_out->pointSizeRange[0] = TERAKAN_VK_STATE_LINE_WIDTH_GRANULARITY;
+   properties_out->pointSizeRange[1] = TERAKAN_VK_STATE_MAX_LINE_WIDTH;
+   properties_out->pointSizeGranularity = TERAKAN_VK_STATE_LINE_WIDTH_GRANULARITY;
+   properties_out->lineWidthRange[0] = TERAKAN_VK_STATE_LINE_WIDTH_GRANULARITY;
+   properties_out->lineWidthRange[1] = TERAKAN_VK_STATE_MAX_LINE_WIDTH;
+   properties_out->lineWidthGranularity = TERAKAN_VK_STATE_LINE_WIDTH_GRANULARITY;
 
    /* TODO(Triang3l): Research strict lines. */
 

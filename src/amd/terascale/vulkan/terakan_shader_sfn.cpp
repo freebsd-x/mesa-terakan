@@ -166,15 +166,18 @@ terakan_shader_impl_compile(terakan_shader_impl * const shader, terakan_device *
       uint32_t const cull_distances_enabled =
          (((uint32_t)1 << nir->info.cull_distance_array_size) - 1)
          << nir->info.clip_distance_array_size;
-      uint32_t const clip_cull_distances_enabled = clip_distances_enabled | cull_distances_enabled;
       shader->static_state.stage.vs.pa_cl_vs_out_cntl =
-         clip_distances_enabled | (cull_distances_enabled << 8) |
+         (clip_distances_enabled & shader->shader.cc_dist_mask) |
+         ((cull_distances_enabled & shader->shader.cc_dist_mask) << 8) |
          S_02881C_USE_VTX_POINT_SIZE(shader->shader.vs_out_point_size) |
          S_02881C_USE_VTX_RENDER_TARGET_INDX(shader->shader.vs_out_layer) |
          S_02881C_USE_VTX_VIEWPORT_INDX(shader->shader.vs_out_viewport) |
          S_02881C_VS_OUT_MISC_VEC_ENA(shader->shader.vs_out_misc_write) |
-         S_02881C_VS_OUT_CCDIST0_VEC_ENA((clip_cull_distances_enabled & 0b00001111) != 0) |
-         S_02881C_VS_OUT_CCDIST1_VEC_ENA((clip_cull_distances_enabled & 0b11110000) != 0);
+         /* The vectors exported, which are not all of them if the shader writes some of its
+          * distances only.
+          */
+         S_02881C_VS_OUT_CCDIST0_VEC_ENA((shader->shader.cc_dist_mask & 0b00001111) != 0) |
+         S_02881C_VS_OUT_CCDIST1_VEC_ENA((shader->shader.cc_dist_mask & 0b11110000) != 0);
    } break;
 
    case MESA_SHADER_FRAGMENT: {

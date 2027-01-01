@@ -630,6 +630,16 @@ terakan_vk_state_dynamic_apply_rs_depth_bias_factors(
 }
 
 static void
+terakan_vk_state_dynamic_apply_rs_line_width(
+   struct terakan_vk_command_buffer * const command_buffer)
+{
+   terakan_hw_config_draw_set_pa_su_line_cntl(
+      &command_buffer->core.command_writer.gfx->hw_config_draw,
+      terakan_vk_state_line_width_pa_su_line_cntl(
+         command_buffer->vk.dynamic_graphics_state.rs.line.width));
+}
+
+static void
 terakan_vk_state_dynamic_apply_rs_line_stipple_enable(
    struct terakan_vk_command_buffer * const command_buffer)
 {
@@ -945,6 +955,7 @@ static terakan_vk_state_dynamic_apply_function const
       [MESA_VK_DYNAMIC_RS_DEPTH_BIAS_ENABLE] = terakan_vk_state_dynamic_apply_rs_depth_bias_enable,
       [MESA_VK_DYNAMIC_RS_DEPTH_BIAS_FACTORS] =
          terakan_vk_state_dynamic_apply_rs_depth_bias_factors,
+      [MESA_VK_DYNAMIC_RS_LINE_WIDTH] = terakan_vk_state_dynamic_apply_rs_line_width,
       [MESA_VK_DYNAMIC_RS_LINE_STIPPLE_ENABLE] =
          terakan_vk_state_dynamic_apply_rs_line_stipple_enable,
       [MESA_VK_DYNAMIC_RS_LINE_STIPPLE] = terakan_vk_state_dynamic_apply_rs_line_stipple,
