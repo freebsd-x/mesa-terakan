@@ -46,6 +46,7 @@ struct terakan_meta_shader const * const terakan_meta_shaders[TERAKAN_META_SHADE
    [TERAKAN_META_SHADER_COPY_BUFFER_TO_IMAGE_PS] = &terakan_meta_copy_buffer_to_image_ps,
    [TERAKAN_META_SHADER_COPY_IMAGE_TO_BUFFER_PS] = &terakan_meta_copy_image_to_buffer_ps,
    [TERAKAN_META_SHADER_COPY_IMAGE_PS] = &terakan_meta_copy_image_ps,
+   [TERAKAN_META_SHADER_COPY_IMAGE_TO_DB_PS] = &terakan_meta_copy_image_to_db_ps,
    [TERAKAN_META_SHADER_RESOLVE_SAMPLE_ZERO_PS] = &terakan_meta_resolve_sample_zero_ps,
    [TERAKAN_META_SHADER_RESOLVE_2X_PS] = &terakan_meta_resolve_2x_ps,
    [TERAKAN_META_SHADER_RESOLVE_4X_PS] = &terakan_meta_resolve_4x_ps,

@@ -617,9 +617,12 @@ terakan_vk_CmdCopyBufferToImage2(VkCommandBuffer const commandBuffer,
          [TERAKAN_SRV_BUFFER_PRIORITY_WORD] = TERAKAN_BO_PRIORITY_VERTEX_BUFFER,
       }};
 
-   command_writer->post_color_image_copy_write_barrier_actions |=
+   /* Depth / stencil images are written via the color buffer too. */
+   enum terakan_barrier_action_flags const post_copy_barrier_actions =
       TERAKAN_BARRIER_ACTION_FLUSH_INV_CB_RTV_DATA |
       TERAKAN_BARRIER_ACTION_PARTIAL_FLUSH_CP_THROUGH_PS;
+   command_writer->post_color_image_copy_write_barrier_actions |= post_copy_barrier_actions;
+   command_writer->post_depth_stencil_image_copy_write_barrier_actions |= post_copy_barrier_actions;
 
    static struct terakan_meta_config_draw_begin_options const meta_begin_options = {
       .vgt_primitive_type = V_008958_DI_PT_RECTLIST,
@@ -741,7 +744,7 @@ terakan_vk_CmdCopyImageToBuffer2(VkCommandBuffer const commandBuffer,
       .attrib = TERAKAN_COLOR_DESCRIPTOR_BUFFER_UAV_ATTRIB,
    };
 
-   command_writer->post_color_image_copy_write_barrier_actions |=
+   command_writer->post_buffer_copy_write_barrier_actions |=
       TERAKAN_BARRIER_ACTION_FLUSH_INV_CB_UAV | TERAKAN_BARRIER_ACTION_PARTIAL_FLUSH_CP_THROUGH_PS;
 
    static struct terakan_meta_config_draw_begin_options const meta_begin_options = {

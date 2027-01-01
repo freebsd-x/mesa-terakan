@@ -203,6 +203,318 @@ struct terakan_meta_shader const terakan_meta_copy_image_ps = {
    .primary_meta_srv_used = true,
 };
 
+/* Writes what is fetched through the depth buffer. `DB_SHADER_CONTROL` chooses whether the exported
+ * value is used as the depth or as the stencil reference.
+ */
+static uint32_t const terakan_meta_copy_image_to_db_ps_r8xx[] = {
+   /* 0: Address offsetting. */
+   S_SQ_CF_WORD0_ADDR(3) | S_SQ_CF_ALU_WORD0_KCACHE_BANK0(TERAKAN_KCACHE_BUFFER_PUSH_CONSTANTS) |
+      S_SQ_CF_ALU_WORD0_KCACHE_MODE0(V_SQ_CF_KCACHE_LOCK_1),
+   S_SQ_CF_ALU_WORD1_KCACHE_ADDR0(
+      TERAKAN_KCACHE_DWORD_LINE(TERAKAN_META_COPY_IMAGE_CONST_SRC_MINUS_DST_OFFSET_X)) |
+      S_SQ_CF_ALU_WORD1_COUNT(2) | EG_V_SQ_CF_ALU_WORD1_SQ_CF_INST_ALU,
+
+   /* 1: Fetch from the source texture. */
+   S_SQ_CF_WORD0_ADDR(6),
+   S_SQ_CF_WORD1_COUNT(0) | S_SQ_CF_WORD1_BARRIER(true) | EG_V_SQ_CF_WORD1_SQ_CF_INST_TEX,
+
+   /* 2: Export the value as both the depth and the stencil reference and end the program. */
+   S_SQ_CF_ALLOC_EXPORT_WORD0_TYPE(V_SQ_CF_ALLOC_EXPORT_WORD0_SQ_EXPORT_PIXEL) |
+      S_SQ_CF_ALLOC_EXPORT_WORD0_ARRAY_BASE(61) | S_SQ_CF_ALLOC_EXPORT_WORD0_RW_GPR(0),
+   S_SQ_CF_ALLOC_EXPORT_WORD1_SWIZ_SEL_X(TERASCALE_SWIZZLE_X) |
+      S_SQ_CF_ALLOC_EXPORT_WORD1_SWIZ_SEL_Y(TERASCALE_SWIZZLE_X) |
+      S_SQ_CF_ALLOC_EXPORT_WORD1_SWIZ_SEL_Z(TERASCALE_SWIZZLE_MASK) |
+      S_SQ_CF_ALLOC_EXPORT_WORD1_SWIZ_SEL_W(TERASCALE_SWIZZLE_MASK) |
+      S_SQ_CF_ALLOC_EXPORT_WORD1_BARRIER(true) | S_SQ_CF_ALLOC_EXPORT_WORD1_END_OF_PROGRAM(true) |
+      EG_V_SQ_CF_ALLOC_EXPORT_WORD1_SQ_CF_INST_EXPORT_DONE,
+
+   /* 3: ALU clause. */
+
+   /* +0-2: Apply the address offset to R0.XY, and place the sample index in R0.W.
+    * Cycle 0: X = R0, Y = R0.
+    */
+   TERAKAN_KCACHE_DWORD_WORD0_SRC1(0, TERAKAN_META_COPY_IMAGE_CONST_SRC_MINUS_DST_OFFSET_X) |
+      TERAKAN_SHADER_OP2(false, 0, 'X', ADD_INT, EG, 0, 'X', 0, 0, VEC_012),
+   TERAKAN_KCACHE_DWORD_WORD0_SRC1(0, TERAKAN_META_COPY_IMAGE_CONST_SRC_MINUS_DST_OFFSET_Y) |
+      TERAKAN_SHADER_OP2(false, 0, 'Y', ADD_INT, EG, 0, 'Y', 0, 0, VEC_012),
+   TERAKAN_KCACHE_DWORD_WORD0_SRC01(0, TERAKAN_META_COPY_IMAGE_CONST_SRC_SAMPLE) |
+      TERAKAN_SHADER_OP1(true, 0, 'W', MOV, EG, 0, 0, VEC_012),
+
+   /* 6-7: Fetch from the source texture to R0. */
+   S_SQ_TEX_WORD0_TEX_INST(3) |
+      S_SQ_TEX_WORD0_RESOURCE_ID(TERAKAN_SRV_RANGE_IMMEDIATE_CONSTANTS_OR_META_PRIMARY) |
+      S_SQ_TEX_WORD0_SRC_GPR(0),
+   S_SQ_TEX_WORD1_DST_GPR(0) | S_SQ_TEX_WORD1_DST_SEL_X(TERASCALE_SWIZZLE_X) |
+      S_SQ_TEX_WORD1_DST_SEL_Y(TERASCALE_SWIZZLE_Y) |
+      S_SQ_TEX_WORD1_DST_SEL_Z(TERASCALE_SWIZZLE_Z) | S_SQ_TEX_WORD1_DST_SEL_W(TERASCALE_SWIZZLE_W),
+   S_SQ_TEX_WORD2_SRC_SEL_X(TERASCALE_SWIZZLE_X) | S_SQ_TEX_WORD2_SRC_SEL_Y(TERASCALE_SWIZZLE_Y) |
+      S_SQ_TEX_WORD2_SRC_SEL_Z(TERASCALE_SWIZZLE_Z) | S_SQ_TEX_WORD2_SRC_SEL_W(TERASCALE_SWIZZLE_W),
+   0,
+};
+
+static uint32_t const terakan_meta_copy_image_to_db_ps_r9xx[] = {
+   /* 0: Address offsetting. */
+   S_SQ_CF_WORD0_ADDR(4) | S_SQ_CF_ALU_WORD0_KCACHE_BANK0(TERAKAN_KCACHE_BUFFER_PUSH_CONSTANTS) |
+      S_SQ_CF_ALU_WORD0_KCACHE_MODE0(V_SQ_CF_KCACHE_LOCK_1),
+   S_SQ_CF_ALU_WORD1_KCACHE_ADDR0(
+      TERAKAN_KCACHE_DWORD_LINE(TERAKAN_META_COPY_IMAGE_CONST_SRC_MINUS_DST_OFFSET_X)) |
+      S_SQ_CF_ALU_WORD1_COUNT(2) | EG_V_SQ_CF_ALU_WORD1_SQ_CF_INST_ALU,
+
+   /* 1: Fetch from the source texture. */
+   S_SQ_CF_WORD0_ADDR(8),
+   S_SQ_CF_WORD1_COUNT(0) | S_SQ_CF_WORD1_BARRIER(true) | EG_V_SQ_CF_WORD1_SQ_CF_INST_TEX,
+
+   /* 2: Export the value as both the depth and the stencil reference. */
+   S_SQ_CF_ALLOC_EXPORT_WORD0_TYPE(V_SQ_CF_ALLOC_EXPORT_WORD0_SQ_EXPORT_PIXEL) |
+      S_SQ_CF_ALLOC_EXPORT_WORD0_ARRAY_BASE(61) | S_SQ_CF_ALLOC_EXPORT_WORD0_RW_GPR(0),
+   S_SQ_CF_ALLOC_EXPORT_WORD1_SWIZ_SEL_X(TERASCALE_SWIZZLE_X) |
+      S_SQ_CF_ALLOC_EXPORT_WORD1_SWIZ_SEL_Y(TERASCALE_SWIZZLE_X) |
+      S_SQ_CF_ALLOC_EXPORT_WORD1_SWIZ_SEL_Z(TERASCALE_SWIZZLE_MASK) |
+      S_SQ_CF_ALLOC_EXPORT_WORD1_SWIZ_SEL_W(TERASCALE_SWIZZLE_MASK) |
+      S_SQ_CF_ALLOC_EXPORT_WORD1_BARRIER(true) |
+      EG_V_SQ_CF_ALLOC_EXPORT_WORD1_SQ_CF_INST_EXPORT_DONE,
+
+   /* 3: End the program. */
+   TERAKAN_SHADER_CF_END_R9XX,
+
+   /* 4: ALU clause. */
+
+   /* +0-2: Apply the address offset to R0.XY, and place the sample index in R0.W.
+    * Cycle 0: X = R0, Y = R0.
+    */
+   TERAKAN_KCACHE_DWORD_WORD0_SRC1(0, TERAKAN_META_COPY_IMAGE_CONST_SRC_MINUS_DST_OFFSET_X) |
+      TERAKAN_SHADER_OP2(false, 0, 'X', ADD_INT, EG, 0, 'X', 0, 0, VEC_012),
+   TERAKAN_KCACHE_DWORD_WORD0_SRC1(0, TERAKAN_META_COPY_IMAGE_CONST_SRC_MINUS_DST_OFFSET_Y) |
+      TERAKAN_SHADER_OP2(false, 0, 'Y', ADD_INT, EG, 0, 'Y', 0, 0, VEC_012),
+   TERAKAN_KCACHE_DWORD_WORD0_SRC01(0, TERAKAN_META_COPY_IMAGE_CONST_SRC_SAMPLE) |
+      TERAKAN_SHADER_OP1(true, 0, 'W', MOV, EG, 0, 0, VEC_012),
+
+   /* 7 (alignment padding), 8-9: Fetch from the source texture to R0. */
+   0,
+   0,
+   S_SQ_TEX_WORD0_TEX_INST(3) |
+      S_SQ_TEX_WORD0_RESOURCE_ID(TERAKAN_SRV_RANGE_IMMEDIATE_CONSTANTS_OR_META_PRIMARY) |
+      S_SQ_TEX_WORD0_SRC_GPR(0),
+   S_SQ_TEX_WORD1_DST_GPR(0) | S_SQ_TEX_WORD1_DST_SEL_X(TERASCALE_SWIZZLE_X) |
+      S_SQ_TEX_WORD1_DST_SEL_Y(TERASCALE_SWIZZLE_Y) |
+      S_SQ_TEX_WORD1_DST_SEL_Z(TERASCALE_SWIZZLE_Z) | S_SQ_TEX_WORD1_DST_SEL_W(TERASCALE_SWIZZLE_W),
+   S_SQ_TEX_WORD2_SRC_SEL_X(TERASCALE_SWIZZLE_X) | S_SQ_TEX_WORD2_SRC_SEL_Y(TERASCALE_SWIZZLE_Y) |
+      S_SQ_TEX_WORD2_SRC_SEL_Z(TERASCALE_SWIZZLE_Z) | S_SQ_TEX_WORD2_SRC_SEL_W(TERASCALE_SWIZZLE_W),
+   0,
+};
+
+struct terakan_meta_shader const terakan_meta_copy_image_to_db_ps = {
+   .r8xx =
+      {
+         .program = terakan_meta_copy_image_to_db_ps_r8xx,
+         .program_size_bytes = sizeof(terakan_meta_copy_image_to_db_ps_r8xx),
+         .static_registers =
+            {
+               .sq_pgm_resources =
+                  {
+                     S_028844_NUM_GPRS(1) | TERAKAN_META_SQ_PGM_RESOURCES_COMMON,
+                     TERAKAN_META_SQ_PGM_RESOURCES_2_COMMON,
+                  },
+               .stage =
+                  {
+                     .ps =
+                        {
+                           .sq_pgm_exports_ps = S_02884C_EXPORT_Z(1),
+                           .spi_ps_in_control =
+                              {
+                                 S_0286CC_NUM_INTERP(1) | S_0286CC_LINEAR_GRADIENT_ENA(1),
+                                 S_0286D0_FIXED_PT_POSITION_ENA(1) |
+                                    S_0286D0_FIXED_PT_POSITION_ADDR(0),
+                              },
+                           .spi_baryc_cntl = S_0286E0_LINEAR_CENTER_ENA(1),
+                           .cb_shader_mask = 0x0,
+                        },
+                  },
+            },
+      },
+   .r9xx =
+      {
+         .program = terakan_meta_copy_image_to_db_ps_r9xx,
+         .program_size_bytes = sizeof(terakan_meta_copy_image_to_db_ps_r9xx),
+         .static_registers =
+            {
+               .sq_pgm_resources =
+                  {
+                     S_028844_NUM_GPRS(1) | TERAKAN_META_SQ_PGM_RESOURCES_COMMON,
+                     TERAKAN_META_SQ_PGM_RESOURCES_2_COMMON,
+                  },
+               .stage =
+                  {
+                     .ps =
+                        {
+                           .sq_pgm_exports_ps = S_02884C_EXPORT_Z(1),
+                           .spi_ps_in_control =
+                              {
+                                 S_0286CC_NUM_INTERP(1) | S_0286CC_LINEAR_GRADIENT_ENA(1),
+                                 S_0286D0_FIXED_PT_POSITION_ENA(1) |
+                                    S_0286D0_FIXED_PT_POSITION_ADDR(0),
+                              },
+                           .spi_baryc_cntl = S_0286E0_LINEAR_CENTER_ENA(1),
+                           .cb_shader_mask = 0x0,
+                        },
+                  },
+            },
+      },
+   .kcache_used = BITFIELD_BIT(TERAKAN_KCACHE_BUFFER_PUSH_CONSTANTS),
+   .primary_meta_srv_used = true,
+};
+
+/* Copies between depth / stencil images whose samples are stored in the order of the depth buffer, so
+ * they can't be written via the color buffer. The formats of the images are the same, as without
+ * `VK_KHR_maintenance8` depth and stencil can be copied only between the same formats.
+ */
+static void
+terakan_meta_copy_multisampled_image_to_db(
+   struct terakan_gfx_command_writer * const command_writer,
+   struct terakan_vk_image const * const dst_image, struct terakan_vk_image const * const src_image,
+   VkCopyImageInfo2 const * const copy_info)
+{
+   unsigned const samples_log2 = dst_image->extent.samples_log2;
+
+   struct terakan_image_descriptor_create_info dst_descriptor_create_info = {};
+   terakan_vk_image_descriptor_create_info_set_image(&dst_descriptor_create_info, dst_image);
+   struct terakan_image_descriptor_create_info src_descriptor_create_info = {};
+   terakan_vk_image_descriptor_create_info_set_image(&src_descriptor_create_info, src_image);
+
+   command_writer->post_depth_stencil_image_copy_write_barrier_actions |=
+      TERAKAN_BARRIER_ACTION_FLUSH_INV_DB_DATA | TERAKAN_BARRIER_ACTION_FLUSH_INV_DB_META |
+      TERAKAN_BARRIER_ACTION_PARTIAL_FLUSH_CP_THROUGH_PS;
+
+   struct terakan_meta_config_draw_begin_options const meta_begin_options = {
+      .vgt_primitive_type = V_008958_DI_PT_RECTLIST,
+      .cb_and_db_shader_control_mode = TERAKAN_META_CONFIG_DRAW_BEGIN_CB_MODE_DYNAMIC,
+      .rasterization =
+         {
+            .enable = true,
+            .db_explicit = true,
+            .msaa_num_samples_log2 = samples_log2,
+            .msaa_num_anchor_samples_log2 = samples_log2,
+         },
+   };
+   terakan_meta_config_draw_begin(command_writer, &meta_begin_options);
+   terakan_meta_config_draw_set_cb_color_control_for_mode(command_writer, V_028808_CB_DISABLE);
+   terakan_meta_config_draw_set_sq_pgm_vs(command_writer,
+                                          TERAKAN_META_SHADER_POSITION_AND_LAYER_FROM_INDEX_VS);
+   terakan_meta_config_draw_set_sq_pgm_ps(command_writer, TERAKAN_META_SHADER_COPY_IMAGE_TO_DB_PS);
+
+   int32_t constants[TERAKAN_META_COPY_IMAGE_CONSTS_COUNT] = {};
+   alignas(int32_t) char old_constants[sizeof(constants)];
+   struct terakan_meta_config_push_constants_state constants_state =
+      terakan_meta_config_push_constants_state_init(sizeof(old_constants), old_constants);
+
+   for (uint32_t region_index = 0; region_index < copy_info->regionCount; ++region_index) {
+      VkImageCopy2 const * const region = &copy_info->pRegions[region_index];
+
+      /* Multisampled images are two-dimensional. */
+      src_descriptor_create_info.subresource_range = terakan_vk_image_descriptor_subresource_range(
+         region->srcSubresource.mipLevel, 1, region->srcSubresource.baseArrayLayer,
+         region->srcSubresource.layerCount);
+      dst_descriptor_create_info.subresource_range = terakan_vk_image_descriptor_subresource_range(
+         region->dstSubresource.mipLevel, 1, region->dstSubresource.baseArrayLayer,
+         src_descriptor_create_info.subresource_range.max_depth_or_layer_count);
+      if (unlikely(!terakan_image_descriptor_subresource_range_sanitize(
+                      dst_image->extent, &dst_descriptor_create_info.subresource_range, false) ||
+                   !terakan_image_descriptor_subresource_range_sanitize(
+                      src_image->extent, &src_descriptor_create_info.subresource_range, false))) {
+         continue;
+      }
+      uint16_t const layer_count =
+         MIN2(src_descriptor_create_info.subresource_range.max_depth_or_layer_count,
+              dst_descriptor_create_info.subresource_range.max_depth_or_layer_count);
+      src_descriptor_create_info.subresource_range.max_depth_or_layer_count = layer_count;
+      dst_descriptor_create_info.subresource_range.max_depth_or_layer_count = layer_count;
+
+      constants[TERAKAN_META_COPY_IMAGE_CONST_SRC_MINUS_DST_OFFSET_X] =
+         region->srcOffset.x - region->dstOffset.x;
+      constants[TERAKAN_META_COPY_IMAGE_CONST_SRC_MINUS_DST_OFFSET_Y] =
+         region->srcOffset.y - region->dstOffset.y;
+
+      /* Both aspects are bound if the image has them, as their tiling is set up together. */
+      struct terakan_image_surface const * dst_stencil_surface = NULL;
+      if (dst_image->vk.aspects & VK_IMAGE_ASPECT_STENCIL_BIT) {
+         dst_stencil_surface = &dst_image->surface_set.aspects[terakan_vk_image_aspect_surface_index(
+            dst_image->vk.aspects, VK_IMAGE_ASPECT_STENCIL_BIT)];
+      }
+      if (dst_image->vk.aspects & VK_IMAGE_ASPECT_DEPTH_BIT) {
+         dst_descriptor_create_info.surface =
+            &dst_image->surface_set.aspects[terakan_vk_image_aspect_surface_index(
+               dst_image->vk.aspects, VK_IMAGE_ASPECT_DEPTH_BIT)];
+         dst_descriptor_create_info.view_format = dst_descriptor_create_info.surface->format;
+      }
+      struct terakan_depth_stencil_descriptor dst_descriptor;
+      if (unlikely(!terakan_image_create_depth_stencil_descriptor(
+             &dst_descriptor_create_info, dst_stencil_surface, &dst_descriptor))) {
+         continue;
+      }
+      terakan_meta_config_draw_set_db_depth_stencil_buffer(command_writer, dst_image->bo,
+                                                           &dst_descriptor);
+
+      u_foreach_bit (aspect_bit_index, region->dstSubresource.aspectMask &
+                                          region->srcSubresource.aspectMask & dst_image->vk.aspects &
+                                          src_image->vk.aspects &
+                                          (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)) {
+         VkImageAspectFlagBits const aspect =
+            (VkImageAspectFlagBits)((VkImageAspectFlags)1 << aspect_bit_index);
+
+         src_descriptor_create_info.surface =
+            &src_image->surface_set
+                .aspects[terakan_vk_image_aspect_surface_index(src_image->vk.aspects, aspect)];
+         src_descriptor_create_info.view_format = src_descriptor_create_info.surface->format;
+         struct terakan_srv_descriptor src_descriptor;
+         if (unlikely(!terakan_image_create_srv_descriptor(&src_descriptor_create_info,
+                                                           V_030000_SQ_TEX_DIM_2D_ARRAY_MSAA,
+                                                           03210u, &src_descriptor))) {
+            continue;
+         }
+         terakan_hw_config_sqk_set_srv_fs(&command_writer->hw_config_sqk,
+                                          TERAKAN_SRV_RANGE_IMMEDIATE_CONSTANTS_OR_META_PRIMARY,
+                                          src_image->bo, &src_descriptor);
+
+         uint32_t db_shader_control = S_02880C_Z_ORDER(V_02880C_EARLY_Z_THEN_LATE_Z) |
+                                      S_02880C_DB_SOURCE_FORMAT(V_02880C_EXPORT_DB_TWO);
+         if (aspect == VK_IMAGE_ASPECT_DEPTH_BIT) {
+            db_shader_control |= S_02880C_Z_EXPORT_ENABLE(1);
+            terakan_meta_config_draw_set_db_depth_control(
+               command_writer, S_028800_Z_ENABLE(true) | S_028800_Z_WRITE_ENABLE(true) |
+                                  S_028800_ZFUNC(V_028800_STENCILFUNC_ALWAYS));
+         } else {
+            db_shader_control |= S_02880C_STENCIL_EXPORT_ENABLE(1);
+            terakan_meta_config_draw_set_db_stencilrefmask(command_writer, false,
+                                                           S_028430_STENCILWRITEMASK(0xFF));
+            terakan_meta_config_draw_set_db_depth_control(
+               command_writer, S_028800_STENCIL_ENABLE(1) |
+                                  S_028800_STENCILFUNC(V_028800_STENCILFUNC_ALWAYS) |
+                                  S_028800_STENCILFAIL(V_028800_STENCIL_REPLACE) |
+                                  S_028800_STENCILZPASS(V_028800_STENCIL_REPLACE) |
+                                  S_028800_STENCILZFAIL(V_028800_STENCIL_REPLACE));
+         }
+         terakan_meta_config_draw_set_db_shader_control(command_writer, db_shader_control);
+
+         for (uint32_t sample = 0; sample < (uint32_t)1 << samples_log2; ++sample) {
+            constants[TERAKAN_META_COPY_IMAGE_CONST_SRC_SAMPLE] = (int32_t)sample;
+            terakan_meta_config_draw_update_kcache_push_constants(command_writer, &constants_state,
+                                                                  constants, false, true);
+            terakan_hw_config_draw_set_pa_sc_aa_mask(&command_writer->hw_config_draw,
+                                                     (uint16_t)BITFIELD_BIT(sample));
+            terakan_meta_draw_rect(
+               command_writer,
+               terakan_vk_rect_to_screen_rect(
+                  (VkRect2D){.offset = {.x = region->dstOffset.x, .y = region->dstOffset.y},
+                             .extent = {.width = region->extent.width,
+                                        .height = region->extent.height}},
+                  (struct terakan_screen_rect){.bounds = {[1] = {dst_image->vk.extent.width,
+                                                                 dst_image->vk.extent.height}}}),
+               layer_count);
+         }
+      }
+   }
+}
+
 VKAPI_ATTR void VKAPI_CALL
 terakan_vk_CmdCopyImage2(VkCommandBuffer const commandBuffer,
                          VkCopyImageInfo2 const * const pCopyImageInfo)
@@ -231,14 +543,27 @@ terakan_vk_CmdCopyImage2(VkCommandBuffer const commandBuffer,
       return;
    }
 
+   /* The samples of a pixel are stored together in the surfaces used by the depth buffer, and apart
+    * in all others.
+    */
+   if (samples_log2 != 0u &&
+       (dst_image->vk.usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0) {
+      terakan_meta_copy_multisampled_image_to_db(command_writer, dst_image, src_image,
+                                                 pCopyImageInfo);
+      return;
+   }
+
    struct terakan_image_descriptor_create_info dst_descriptor_create_info = {};
    terakan_vk_image_descriptor_create_info_set_image(&dst_descriptor_create_info, dst_image);
    struct terakan_image_descriptor_create_info src_descriptor_create_info = {};
    terakan_vk_image_descriptor_create_info_set_image(&src_descriptor_create_info, src_image);
 
-   command_writer->post_color_image_copy_write_barrier_actions |=
+   /* Depth / stencil images are written via the color buffer too. */
+   enum terakan_barrier_action_flags const post_copy_barrier_actions =
       TERAKAN_BARRIER_ACTION_FLUSH_INV_CB_RTV_DATA |
       TERAKAN_BARRIER_ACTION_PARTIAL_FLUSH_CP_THROUGH_PS;
+   command_writer->post_color_image_copy_write_barrier_actions |= post_copy_barrier_actions;
+   command_writer->post_depth_stencil_image_copy_write_barrier_actions |= post_copy_barrier_actions;
 
    struct terakan_meta_config_draw_begin_options const meta_begin_options = {
       .vgt_primitive_type = V_008958_DI_PT_RECTLIST,
@@ -291,12 +616,6 @@ terakan_vk_CmdCopyImage2(VkCommandBuffer const commandBuffer,
       u_foreach_bit (dst_aspect_bit_index, region->dstSubresource.aspectMask) {
          VkImageAspectFlagBits const dst_aspect =
             (VkImageAspectFlagBits)((VkImageAspectFlags)1 << dst_aspect_bit_index);
-         if (samples_log2 != 0u && dst_aspect != VK_IMAGE_ASPECT_COLOR_BIT) {
-            /* TODO: The samples of a pixel are stored together in depth / stencil surfaces, and
-             * apart in color surfaces, so they can't be written via the color buffer.
-             */
-            continue;
-         }
          int const dst_surface_index =
             terakan_vk_image_aspect_surface_index(dst_image->vk.aspects, dst_aspect);
          /* According to the valid usage rules, the only case where the copy aspect masks may

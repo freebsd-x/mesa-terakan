@@ -94,6 +94,7 @@ extern struct terakan_meta_shader const terakan_meta_clear_color_ps;
 extern struct terakan_meta_shader const terakan_meta_copy_buffer_to_image_ps;
 extern struct terakan_meta_shader const terakan_meta_copy_image_to_buffer_ps;
 extern struct terakan_meta_shader const terakan_meta_copy_image_ps;
+extern struct terakan_meta_shader const terakan_meta_copy_image_to_db_ps;
 extern struct terakan_meta_shader const terakan_meta_resolve_sample_zero_ps;
 extern struct terakan_meta_shader const terakan_meta_resolve_2x_ps;
 extern struct terakan_meta_shader const terakan_meta_resolve_4x_ps;

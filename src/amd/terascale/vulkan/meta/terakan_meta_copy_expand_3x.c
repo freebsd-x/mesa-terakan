@@ -366,8 +366,11 @@ struct terakan_meta_shader const terakan_meta_copy_expand_3x_ps = {
 static void
 terakan_meta_copy_expand_3x_begin(struct terakan_gfx_command_writer * const command_writer)
 {
-   command_writer->post_color_image_copy_write_barrier_actions |=
+   /* The destination may be an image or a buffer. */
+   enum terakan_barrier_action_flags const post_copy_barrier_actions =
       TERAKAN_BARRIER_ACTION_FLUSH_INV_CB_UAV | TERAKAN_BARRIER_ACTION_PARTIAL_FLUSH_CP_THROUGH_PS;
+   command_writer->post_buffer_copy_write_barrier_actions |= post_copy_barrier_actions;
+   command_writer->post_color_image_copy_write_barrier_actions |= post_copy_barrier_actions;
 
    static struct terakan_meta_config_draw_begin_options const meta_begin_options = {
       .vgt_primitive_type = V_008958_DI_PT_RECTLIST,

@@ -98,6 +98,7 @@ enum terakan_meta_shader_index {
    TERAKAN_META_SHADER_COPY_BUFFER_TO_IMAGE_PS,
    TERAKAN_META_SHADER_COPY_IMAGE_TO_BUFFER_PS,
    TERAKAN_META_SHADER_COPY_IMAGE_PS,
+   TERAKAN_META_SHADER_COPY_IMAGE_TO_DB_PS,
    TERAKAN_META_SHADER_COPY_EXPAND_3X_PS,
 
    /* Multisampled color attachment resolving: sample 0 alone, or the average of all samples. */
