@@ -180,6 +180,8 @@ struct terakan_hw_config_sqk_stage {
    struct terakan_hw_config_sqk_kcache_buffer kcache[TERAKAN_KCACHE_HW_BUFFERS_PER_STAGE];
 
    struct terakan_sampler_descriptor samplers[TERAKAN_SAMPLER_HW_COUNT_PER_STAGE];
+   /* Integer texture format, or 0, that the border color was last emitted for. */
+   uint32_t samplers_emitted_border_formats[TERAKAN_SAMPLER_HW_COUNT_PER_STAGE];
 
    BITSET_DECLARE(srvs_bound, TERAKAN_SRV_HW_COUNT_PIXEL_COMPUTE);
 };

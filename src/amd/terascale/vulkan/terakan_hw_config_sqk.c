@@ -27,9 +27,11 @@
 
 #include "amd/terascale/common/terascale_wddm.h"
 #include "gallium/drivers/r600/evergreend.h"
+#include "gallium/drivers/r600/r600_formats.h"
 #include "gallium/drivers/r600/r600d_common.h"
 #include "util/bitscan.h"
 #include "util/macros.h"
+#include "util/u_math.h"
 
 #include <assert.h>
 #include <limits.h>
@@ -781,15 +783,101 @@ terakan_hw_config_sqk_emit_modified_kcache(struct terakan_gfx_command_writer * c
    stage->modified.kcache &= ~stage->usage->kcache;
 }
 
+/* The fields of the descriptor of an integer texture that the representation of border colors depends
+ * on, or 0 if the descriptor is not of an integer texture.
+ */
+static uint32_t
+terakan_hw_config_sqk_integer_border_format(struct terakan_srv_descriptor const * const descriptor)
+{
+   uint32_t const * const srv = descriptor->srv;
+   if (G_03001C_TYPE(srv[7]) != V_03001C_SQ_TEX_VTX_VALID_TEXTURE ||
+       G_030010_NUM_FORMAT_ALL(srv[4]) != V_030010_SQ_NUM_FORMAT_INT) {
+      return 0;
+   }
+   /* The data format is never 0 (invalid). Component signedness is in bits 0:7 of the word 4. */
+   return (srv[4] & 0xFF) | (G_03001C_DATA_FORMAT(srv[7]) << 8);
+}
+
+/* The colors built into the hardware are 1.0 in the format of the texture, which for integers is the
+ * largest value (or even 0 if they're 32-bit), not 1.
+ *
+ * For 32-bit components, Whistler returns 0 whatever is in the registers, so their borders are still
+ * wrong there.
+ *
+ * Like the colors built into the hardware, this doesn't depend on the swizzle of the view: opaque
+ * white is the same in all components, and opaque black requires the identity swizzle without
+ * `borderColorSwizzle`.
+ */
+static void
+terakan_hw_config_sqk_integer_border_color(uint32_t const border_format, bool const is_white,
+                                           bool const is_r9xx, uint32_t color_out[4])
+{
+   uint8_t bits[4];
+   switch ((border_format >> 8) & 0x3F) {
+   case FMT_8:
+   case FMT_8_8:
+   case FMT_8_8_8_8:
+   /* Stencil. */
+   case FMT_8_24:
+   case FMT_8_24_FLOAT:
+   case FMT_X24_8_32_FLOAT:
+      memset(bits, 8, sizeof(bits));
+      break;
+   case FMT_16:
+   case FMT_16_16:
+   case FMT_16_16_16_16:
+      memset(bits, 16, sizeof(bits));
+      break;
+   case FMT_2_10_10_10:
+      memset(bits, 10, 3);
+      bits[3] = 2;
+      break;
+   default:
+      memset(bits, 32, sizeof(bits));
+      break;
+   }
+   for (unsigned component_index = 0; component_index < 4; ++component_index) {
+      if (!is_white && component_index != 3) {
+         color_out[component_index] = 0;
+      } else if (is_r9xx) {
+         color_out[component_index] = 1;
+      } else {
+         bool const is_signed = ((border_format >> (2 * component_index)) & 0x3) != 0;
+         uint32_t const max_value =
+            UINT32_MAX >> (32 - bits[component_index] + (is_signed ? 1 : 0));
+         color_out[component_index] = fui((float)(1.0 / (double)max_value));
+      }
+   }
+}
+
 static void
 terakan_hw_config_sqk_emit_modified_samplers(
    struct terakan_gfx_command_writer * const command_writer,
    struct terakan_hw_config_sqk_stage * const stage,
+   struct terakan_hw_config_sqk_srv const * const srvs,
    enum terakan_descriptor_hw_stage const hw_stage_index)
 {
    assert(stage->usage != NULL);
-   unsigned samplers_remaining = stage->usage->samplers & stage->modified.samplers;
    uint32_t border_colors_to_emit = 0b0;
+
+   /* The texture may be changed without changing the sampler. */
+   u_foreach_bit (sampler_index, stage->usage->samplers) {
+      uint32_t const border_color_type =
+         G_03C000_BORDER_COLOR_TYPE(stage->samplers[sampler_index].sampler[0]);
+      uint8_t const srv_index = stage->usage->samplers_integer_srvs[sampler_index];
+      uint32_t border_format = 0;
+      if (srv_index != 0 && BITSET_TEST(stage->srvs_bound, srv_index) &&
+          (border_color_type == V_03C000_SQ_TEX_BORDER_COLOR_OPAQUE_BLACK ||
+           border_color_type == V_03C000_SQ_TEX_BORDER_COLOR_OPAQUE_WHITE)) {
+         border_format = terakan_hw_config_sqk_integer_border_format(&srvs[srv_index].descriptor);
+      }
+      if (stage->samplers_emitted_border_formats[sampler_index] != border_format) {
+         stage->samplers_emitted_border_formats[sampler_index] = border_format;
+         stage->modified.samplers |= BITFIELD_BIT(sampler_index);
+      }
+   }
+
+   unsigned samplers_remaining = stage->usage->samplers & stage->modified.samplers;
 
    while (samplers_remaining) {
       int range_start, range_length;
@@ -810,12 +898,34 @@ terakan_hw_config_sqk_emit_modified_samplers(
          unsigned const sampler_index = (unsigned)range_start + range_sampler_index;
          struct terakan_sampler_descriptor const * const sampler = &stage->samplers[sampler_index];
          memcpy(packet, sampler->sampler, sizeof(uint32_t) * 3);
+         if (stage->samplers_emitted_border_formats[sampler_index] != 0) {
+            packet[0] |= S_03C000_BORDER_COLOR_TYPE(V_03C000_SQ_TEX_BORDER_COLOR_REGISTER);
+         }
          packet += 3;
-         if (G_03C000_BORDER_COLOR_TYPE(sampler->sampler[0]) ==
-             V_03C000_SQ_TEX_BORDER_COLOR_REGISTER) {
+         if (stage->samplers_emitted_border_formats[sampler_index] != 0 ||
+             G_03C000_BORDER_COLOR_TYPE(sampler->sampler[0]) ==
+                V_03C000_SQ_TEX_BORDER_COLOR_REGISTER) {
             border_colors_to_emit |= BITFIELD_BIT(sampler_index);
          }
       }
+      terakan_gfx_command_writer_emit_done(command_writer, packet);
+   }
+
+   if (border_colors_to_emit != 0) {
+      /* The border color registers are not a part of the context, so the previous draws or dispatches
+       * using them must be completed before changing them.
+       */
+      uint32_t * packet = terakan_gfx_command_writer_emit(
+         command_writer, TERAKAN_GFX_COMMAND_WRITER_EMIT_CONTENTS_CONFIG, 2);
+      if (unlikely(packet == NULL)) {
+         return;
+      }
+      *packet++ = PKT3(PKT3_EVENT_WRITE, 0, 0);
+      *packet++ =
+         EVENT_TYPE(hw_stage_index == TERAKAN_DESCRIPTOR_HW_STAGE_CS   ? EVENT_TYPE_CS_PARTIAL_FLUSH
+                    : hw_stage_index == TERAKAN_DESCRIPTOR_HW_STAGE_PS ? EVENT_TYPE_PS_PARTIAL_FLUSH
+                                                                       : EVENT_TYPE_VS_PARTIAL_FLUSH) |
+         EVENT_INDEX(4);
       terakan_gfx_command_writer_emit_done(command_writer, packet);
    }
 
@@ -825,11 +935,21 @@ terakan_hw_config_sqk_emit_modified_samplers(
       if (unlikely(packet == NULL)) {
          return;
       }
-      *packet++ = PKT3(PKT3_SET_CTL_CONST, 1 + 4, 0);
-      *packet++ = TERAKAN_CTL_CONST_OFFSET(R_00A400_TD_PS_SAMPLER0_BORDER_INDEX) +
+      *packet++ = PKT3(PKT3_SET_CONFIG_REG, 1 + 4, 0);
+      *packet++ = TERAKAN_CONFIG_REG_OFFSET(R_00A400_TD_PS_SAMPLER0_BORDER_INDEX) +
                   5 * (unsigned)hw_stage_index;
       *packet++ = sampler_index;
-      memcpy(packet, stage->samplers[sampler_index].register_border_color, sizeof(uint32_t) * 4);
+      struct terakan_sampler_descriptor const * const sampler = &stage->samplers[sampler_index];
+      uint32_t const border_format = stage->samplers_emitted_border_formats[sampler_index];
+      if (border_format != 0) {
+         terakan_hw_config_sqk_integer_border_color(
+            border_format,
+            G_03C000_BORDER_COLOR_TYPE(sampler->sampler[0]) ==
+               V_03C000_SQ_TEX_BORDER_COLOR_OPAQUE_WHITE,
+            terakan_gfx_command_writer_physical_device(command_writer)->chip_info.is_r9xx, packet);
+      } else {
+         memcpy(packet, sampler->register_border_color, sizeof(uint32_t) * 4);
+      }
       packet += 4;
       terakan_gfx_command_writer_emit_done(command_writer, packet);
    }
@@ -1030,6 +1150,7 @@ terakan_hw_config_sqk_emit_modified_vs(struct terakan_gfx_command_writer * const
          TERAKAN_CONTEXT_REG_OFFSET(R_028F40_ALU_CONST_CACHE_LS_0),
          TERASCALE_WDDM_PATCH_IDS_SQ_ALU_CONST_CACHE_LS_VS, 0);
       terakan_hw_config_sqk_emit_modified_samplers(command_writer, stage,
+         command_writer->hw_config_sqk.srvs_vs_,
                                                    TERAKAN_DESCRIPTOR_HW_STAGE_LS);
       terakan_hw_config_sqk_emit_modified_srvs_vertex(command_writer, stage, config->srvs_vs_,
                                                       TERAKAN_SRV_HW_OFFSET_LS);
@@ -1039,6 +1160,7 @@ terakan_hw_config_sqk_emit_modified_vs(struct terakan_gfx_command_writer * const
          TERAKAN_CONTEXT_REG_OFFSET(R_028980_ALU_CONST_CACHE_VS_0),
          TERASCALE_WDDM_PATCH_IDS_SQ_ALU_CONST_CACHE_LS_VS, 0);
       terakan_hw_config_sqk_emit_modified_samplers(command_writer, stage,
+         command_writer->hw_config_sqk.srvs_vs_,
                                                    TERAKAN_DESCRIPTOR_HW_STAGE_VSES);
       terakan_hw_config_sqk_emit_modified_srvs_vertex(command_writer, stage, config->srvs_vs_,
                                                       TERAKAN_SRV_HW_OFFSET_VSES);
@@ -1055,6 +1177,7 @@ terakan_hw_config_sqk_emit_modified_tcs(struct terakan_gfx_command_writer * cons
       TERAKAN_CONTEXT_REG_OFFSET(R_028F00_ALU_CONST_CACHE_HS_0),
       TERASCALE_WDDM_PATCH_IDS_SQ_ALU_CONST_CACHE_HS, 0);
    terakan_hw_config_sqk_emit_modified_samplers(command_writer, stage,
+         command_writer->hw_config_sqk.srvs_tcs_,
                                                 TERAKAN_DESCRIPTOR_HW_STAGE_HS);
    terakan_hw_config_sqk_emit_modified_srvs_vertex(
       command_writer, stage, command_writer->hw_config_sqk.srvs_tcs_, TERAKAN_SRV_HW_OFFSET_HS);
@@ -1071,6 +1194,7 @@ terakan_hw_config_sqk_emit_modified_tes(struct terakan_gfx_command_writer * cons
       TERAKAN_CONTEXT_REG_OFFSET(R_028980_ALU_CONST_CACHE_VS_0),
       TERASCALE_WDDM_PATCH_IDS_SQ_ALU_CONST_CACHE_LS_VS, 0);
    terakan_hw_config_sqk_emit_modified_samplers(command_writer, stage,
+         command_writer->hw_config_sqk.srvs_tes_,
                                                 TERAKAN_DESCRIPTOR_HW_STAGE_VSES);
    terakan_hw_config_sqk_emit_modified_srvs_vertex(
       command_writer, stage, command_writer->hw_config_sqk.srvs_tes_, TERAKAN_SRV_HW_OFFSET_VSES);
@@ -1086,6 +1210,7 @@ terakan_hw_config_sqk_emit_modified_gs(struct terakan_gfx_command_writer * const
       TERAKAN_CONTEXT_REG_OFFSET(R_0289C0_ALU_CONST_CACHE_GS_0),
       TERASCALE_WDDM_PATCH_IDS_SQ_ALU_CONST_CACHE_GS, 0);
    terakan_hw_config_sqk_emit_modified_samplers(command_writer, stage,
+         command_writer->hw_config_sqk.srvs_gs_,
                                                 TERAKAN_DESCRIPTOR_HW_STAGE_GS);
    terakan_hw_config_sqk_emit_modified_srvs_vertex(
       command_writer, stage, command_writer->hw_config_sqk.srvs_gs_, TERAKAN_SRV_HW_OFFSET_GS);
@@ -1101,6 +1226,7 @@ terakan_hw_config_sqk_emit_modified_fs(struct terakan_gfx_command_writer * const
       TERAKAN_CONTEXT_REG_OFFSET(R_028940_ALU_CONST_CACHE_PS_0),
       TERASCALE_WDDM_PATCH_IDS_SQ_ALU_CONST_CACHE_PS, 0);
    terakan_hw_config_sqk_emit_modified_samplers(command_writer, stage,
+         command_writer->hw_config_sqk.srvs_fs_,
                                                 TERAKAN_DESCRIPTOR_HW_STAGE_PS);
    terakan_hw_config_sqk_emit_modified_srvs_fragment(command_writer);
 }
@@ -1150,6 +1276,7 @@ terakan_hw_config_sqk_emit_modified_for_compute(
       TERAKAN_CONTEXT_REG_OFFSET(R_028F40_ALU_CONST_CACHE_LS_0),
       TERASCALE_WDDM_PATCH_IDS_SQ_ALU_CONST_CACHE_CS, TERAKAN_PACKET3_COMPUTE);
    terakan_hw_config_sqk_emit_modified_samplers(command_writer, stage,
+         command_writer->hw_config_sqk.srvs_cs_,
                                                 TERAKAN_DESCRIPTOR_HW_STAGE_CS);
    terakan_hw_config_sqk_emit_modified_srvs_compute(command_writer);
 }
@@ -1204,6 +1331,9 @@ terakan_hw_config_sqk_reset(struct terakan_hw_config_sqk * const config,
          sampler[1] = S_03C004_MAX_LOD(0xFFF);
          sampler[2] = S_03C008_TYPE(1);
       }
+
+      memset(stage->samplers_emitted_border_formats, 0,
+             sizeof(stage->samplers_emitted_border_formats));
 
       /* Initialize to unbound. */
       BITSET_ZERO(stage->srvs_bound);

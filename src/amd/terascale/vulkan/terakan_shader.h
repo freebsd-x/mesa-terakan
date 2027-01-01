@@ -328,6 +328,11 @@ struct terakan_shader_sqk_usage {
    uint16_t kcache;
 
    uint32_t samplers;
+   /* For each sampler used for fetching integer texels, the SRV that it's used with (the last, if
+    * with several), or 0, which is never a mutable SRV, if there's none. The hardware representation
+    * of integer border colors depends on the format of the texture.
+    */
+   uint8_t samplers_integer_srvs[TERAKAN_SAMPLER_HW_COUNT_PER_STAGE];
 
    BITSET_DECLARE(srvs, TERAKAN_SRV_HW_COUNT_PIXEL_COMPUTE);
    /* If a buffer is bound at an index included in `srvs_uncached`, it needs to be bound with

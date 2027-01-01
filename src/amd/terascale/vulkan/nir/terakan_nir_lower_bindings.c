@@ -1376,6 +1376,7 @@ terakan_nir_lower_bindings_instr_tex(nir_builder * const builder, nir_tex_instr 
 
    bool progress = false;
    bool bindings_invalid = false;
+   unsigned hw_srv_array_size = 1;
 
    /* TODO(Triang3l): Load the texture size from the push constant buffer where necessary (cube
     * array layer count, buffer size on certain chips). First mark the SRVs that need the size in
@@ -1413,6 +1414,7 @@ terakan_nir_lower_bindings_instr_tex(nir_builder * const builder, nir_tex_instr 
                      state->sqk_usage_accum->srvs, first_srv_index,
                      first_srv_index + (hw_mutable_srv_binding.array_size - (uint8_t)1));
                   tex->texture_index = first_srv_index;
+                  hw_srv_array_size = hw_mutable_srv_binding.array_size;
                   nir_tex_instr_remove_src(tex, handle_src_index);
                   if (hw_mutable_srv_binding.array_index_opt.def != NULL) {
                      nir_tex_instr_add_src(tex, nir_tex_src_texture_offset,
@@ -1449,6 +1451,18 @@ terakan_nir_lower_bindings_instr_tex(nir_builder * const builder, nir_tex_instr 
                } else {
                   state->sqk_usage_accum->samplers |=
                      BITFIELD_RANGE(hw_sampler_binding.base, hw_sampler_binding.array_size);
+                  /* The texture binding has already been lowered. */
+                  if (nir_alu_type_get_base_type(tex->dest_type) != nir_type_float &&
+                      nir_tex_instr_src_index(tex, nir_tex_src_texture_handle) < 0) {
+                     for (unsigned sampler_index = 0; sampler_index < hw_sampler_binding.array_size;
+                          ++sampler_index) {
+                        /* Arrays of combined images and samplers are indexed in the same way. */
+                        state->sqk_usage_accum
+                           ->samplers_integer_srvs[hw_sampler_binding.base + sampler_index] =
+                           (uint8_t)(tex->texture_index +
+                                     MIN2(sampler_index, hw_srv_array_size - 1u));
+                     }
+                  }
                   tex->sampler_index = hw_sampler_binding.base;
                   nir_tex_instr_remove_src(tex, handle_src_index);
                   if (hw_sampler_binding.array_index_opt.def != NULL) {
