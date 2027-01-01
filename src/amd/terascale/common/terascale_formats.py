@@ -738,8 +738,10 @@ def main():
             and representation.data_format not in DATA_FORMATS_BLOCK):
             if representation.all_channels_number_type != 'SRGB':
                 print('      .supports_sq_vertex_fetch = 1,')
+            # (The kernel drivers refuse drawing to a shared exponent.)
             if (supports_sq_texture_fetch and cb_color_swap_index is not None
-                and representation.data_format not in DATA_FORMATS_EXPAND_3X):
+                and representation.data_format not in DATA_FORMATS_EXPAND_3X
+                and representation.data_format != '5_9_9_9_SHAREDEXP'):
                 print('      .supports_cb_color = 1,')
         if (not pipe_format.le_byte_order
             and representation.data_format in DATA_FORMAT_BIG_ENDIAN_SWAP):
