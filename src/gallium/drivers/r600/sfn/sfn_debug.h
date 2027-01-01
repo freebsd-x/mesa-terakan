@@ -99,7 +99,8 @@ public:
 private:
    SfnLog::LogFlag m_flag;
    const char *m_msg;
-   static int m_indention;
+   /* Shaders may be compiled in several threads at once. */
+   static thread_local int m_indention;
 };
 
 #ifndef NDEBUG
