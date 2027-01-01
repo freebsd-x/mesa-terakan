@@ -27,6 +27,9 @@
 #include "terakan_physical_device.h"
 #include "terakan_vk_command_buffer.h"
 #include "terakan_vk_entrypoints.h"
+#include "terakan_vk_image.h"
+
+#include "meta/terakan_meta.h"
 
 #include "gallium/drivers/r600/evergreend.h"
 #include "gallium/drivers/r600/r600d_common.h"
@@ -441,12 +444,50 @@ terakan_barrier_emit_actions_unconditionally(
    terakan_barrier_emit_pending_actions(command_writer, actions);
 }
 
+/* Whether the writes to the depth attachment, if it's of this image, are made available. */
+static bool
+terakan_barrier_is_after_depth_writes(VkDependencyInfo const * const dependency_info,
+                                      struct terakan_vk_image const * const image)
+{
+   VkAccessFlags2 const writes =
+      VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+   for (uint32_t i = 0; i < dependency_info->memoryBarrierCount; ++i) {
+      if (dependency_info->pMemoryBarriers[i].srcAccessMask & writes) {
+         return true;
+      }
+   }
+   for (uint32_t i = 0; i < dependency_info->imageMemoryBarrierCount; ++i) {
+      VkImageMemoryBarrier2 const * const barrier = &dependency_info->pImageMemoryBarriers[i];
+      if ((barrier->srcAccessMask & writes) &&
+          terakan_vk_image_from_handle(barrier->image) == image) {
+         return true;
+      }
+   }
+   return false;
+}
+
 VKAPI_ATTR void VKAPI_CALL
 terakan_vk_CmdPipelineBarrier2(VkCommandBuffer const commandBuffer,
                                VkDependencyInfo const * const pDependencyInfo)
 {
+   struct terakan_vk_command_buffer const * const vk_command_buffer =
+      terakan_vk_command_buffer_from_handle(commandBuffer);
    struct terakan_gfx_command_writer * const command_writer =
-      terakan_vk_command_buffer_from_handle(commandBuffer)->core.command_writer.gfx;
+      vk_command_buffer->core.command_writer.gfx;
+
+   /* Within a render pass, what was drawn to the depth attachment may be read from the image (as an
+    * input attachment) after a barrier. This is before what the barrier needs is requested, for that
+    * to come after the copy.
+    */
+   if (vk_command_buffer->depth_drawn_apart_.image != NULL &&
+       terakan_barrier_is_after_depth_writes(pDependencyInfo,
+                                             vk_command_buffer->depth_drawn_apart_.image)) {
+      terakan_meta_copy_depth_drawn_apart(command_writer,
+                                          vk_command_buffer->depth_drawn_apart_.image,
+                                          vk_command_buffer->depth_drawn_apart_.level,
+                                          vk_command_buffer->depth_drawn_apart_.first_layer,
+                                          vk_command_buffer->depth_drawn_apart_.layer_count, true);
+   }
 
    VkImageAspectFlags const global_barrier_image_aspects =
       VK_IMAGE_ASPECT_COLOR_BIT | VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT |
