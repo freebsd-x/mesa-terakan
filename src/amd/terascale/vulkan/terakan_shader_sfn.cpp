@@ -232,8 +232,8 @@ terakan_shader_impl_compile(terakan_shader_impl * const shader, terakan_device *
       if (nir->info.fs.early_fragment_tests) {
          db_shader_control |= S_02880C_DEPTH_BEFORE_SHADER(1) |
                               S_02880C_Z_ORDER(V_02880C_EARLY_Z_THEN_LATE_Z) |
-                              S_02880C_EXEC_ON_NOOP(nir->info.writes_memory);
-      } else if (nir->info.writes_memory) {
+                              S_02880C_EXEC_ON_NOOP(shader->fs.writes_memory);
+      } else if (shader->fs.writes_memory) {
          db_shader_control |= S_02880C_Z_ORDER(V_02880C_LATE_Z) | S_02880C_EXEC_ON_HIER_FAIL(1);
       } else {
          db_shader_control |= S_02880C_Z_ORDER(V_02880C_EARLY_Z_THEN_LATE_Z);

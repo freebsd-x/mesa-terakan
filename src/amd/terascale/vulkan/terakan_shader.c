@@ -674,6 +674,10 @@ terakan_nir_lower_and_optimize_post_link(
                &uav_usage);
       result.uav_usage = uav_usage.usage;
    }
+   if (nir->info.stage == MESA_SHADER_FRAGMENT) {
+      nir_shader_gather_info(nir, nir_shader_get_entrypoint(nir));
+      result.writes_memory = nir->info.writes_memory;
+   }
    NIR_PASS(_, nir, terakan_nir_lower_bindings, options->get_binding_functions,
             options->get_binding_functions_data, options->robust_buffer_access_2,
             options->physical_device, use_get_buffer_resinfo, &result.resinfo_constants_usage,
@@ -780,6 +784,7 @@ terakan_shader_impl_apply_lower_and_optimize_post_link_result(
    if (stage == MESA_SHADER_FRAGMENT) {
       shader->fs.full_sample_shading = result->full_sample_shading;
       shader->fs.alpha_to_coverage_possible = result->alpha_to_coverage_possible;
+      shader->fs.writes_memory = result->writes_memory;
       shader_key->ps.alpha_to_one = result->alpha_to_one;
       shader_key->ps.alpha_to_one_first_only = result->alpha_to_one;
       shader_key->ps.alpha_to_one_and_coverage = result->alpha_to_one_and_coverage;

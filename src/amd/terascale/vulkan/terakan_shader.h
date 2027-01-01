@@ -463,6 +463,9 @@ struct terakan_shader_impl {
 
       /* Location 0, index 0 is written, and isn't an integer. */
       bool alpha_to_coverage_possible;
+
+      /* From before the lowering of bindings, after which the writes can't be recognized. */
+      bool writes_memory;
    } fs;
 
    struct r600_shader shader;
@@ -520,6 +523,7 @@ struct terakan_nir_lower_and_optimize_post_link_result {
    bool sample_shading;
    bool full_sample_shading;
    bool alpha_to_coverage_possible;
+   bool writes_memory;
    bool alpha_to_one;
    bool alpha_to_one_and_coverage;
 };
