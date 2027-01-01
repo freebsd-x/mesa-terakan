@@ -381,7 +381,7 @@ terakan_vk_draw_indirect(VkCommandBuffer const commandBuffer, VkBuffer const buf
 
          uint32_t * packet = terakan_gfx_command_writer_emit_with_bo(
             command_writer, TERAKAN_GFX_COMMAND_WRITER_EMIT_CONTENTS_DRAW,
-            6 + (copy_base_instance ? 6 + 5 : 0) + TERAKAN_DRAW_PREDICATE_PACKETS_DWORDS + 4 + 3,
+            6 + (copy_base_instance ? 6 + 5 : 0) + TERAKAN_DRAW_PREDICATE_PACKETS_DWORDS + 4 + 3 + 3,
             copy_base_instance ? 3 : 2, 0,
             (copy_base_instance ? 4 : 2) + TERAKAN_DRAW_PREDICATE_PACKETS_RELOCATIONS);
          if (unlikely(packet == NULL)) {
@@ -449,6 +449,11 @@ terakan_vk_draw_indirect(VkCommandBuffer const commandBuffer, VkBuffer const buf
          *packet++ = (uint32_t)(parameters_va - base_va);
          *packet++ = S_0287F0_SOURCE_SELECT(indexed ? V_0287F0_DI_SRC_SEL_DMA
                                                     : V_0287F0_DI_SRC_SEL_AUTO_INDEX);
+
+         /* Nothing later is to depend on this count. */
+         *packet++ = PKT3(PKT3_SET_PREDICATION, 2 - 1, 0);
+         *packet++ = 0;
+         *packet++ = PRED_OP(PREDICATION_OP_CLEAR);
 
          terakan_gfx_command_writer_emit_done(command_writer, packet);
 
