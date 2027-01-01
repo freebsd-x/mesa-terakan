@@ -394,8 +394,10 @@ TexInstr::from_nir(nir_tex_instr *tex, Shader& shader)
       case nir_texop_tex:
       case nir_texop_txl:
       case nir_texop_txd:
+      case nir_texop_tg4:
          return emit_tex_sample(tex, shader);
       case nir_texop_txf:
+      case nir_texop_txf_ms:
          return emit_tex_txf(tex, shader);
       case nir_texop_txs:
          return emit_tex_txs(tex, src, {0, 1, 2, 3}, shader);
@@ -634,6 +636,12 @@ TexInstr::emit_tex_sample(nir_tex_instr *tex, Shader& shader)
    case nir_texop_txd:
       opcode = tex->is_shadow ? sample_c_g : sample_g;
       break;
+   case nir_texop_tg4:
+      /* Only with offsets that are constant, others (`shaderImageGatherExtended`) need
+       * `SET_TEXTURE_OFFSETS` and `gather4_o`.
+       */
+      opcode = tex->is_shadow ? gather4_c : gather4;
+      break;
    default:
       return false;
    }
@@ -699,10 +707,18 @@ TexInstr::emit_tex_sample(nir_tex_instr *tex, Shader& shader)
       }
    }
 
+   RegisterVec4::Swizzle dst_swizzle =
+      RegisterVec4::s_num_components_swizzles[tex->def.num_components];
+   if (tex->op == nir_texop_tg4 && shader.chip_class() < ISA_CC_CAYMAN) {
+      /* The texels come in another order prior to R9xx. */
+      assert(tex->def.num_components == 4);
+      dst_swizzle = {1, 2, 0, 3};
+   }
+
    const auto irt =
       new TexInstr(opcode,
                    dst,
-                   RegisterVec4::s_num_components_swizzles[tex->def.num_components],
+                   dst_swizzle,
                    hw_coord,
                    tex->texture_index + shader.binding_layout().texture_resource_offset,
                    texture_offset_index >= 0
@@ -712,6 +728,10 @@ TexInstr::emit_tex_sample(nir_tex_instr *tex, Shader& shader)
                    sampler_offset_index >= 0
                       ? vf.src(tex->src[sampler_offset_index].src, 0)->as_register()
                       : nullptr);
+
+   if (tex->op == nir_texop_tg4) {
+      irt->set_gather_comp(tex->component);
+   }
 
    u_foreach_bit (flag, tex->backend_flags) {
       irt->set_tex_flag(static_cast<Flags>(flag));
@@ -788,9 +808,16 @@ TexInstr::emit_tex_txf(nir_tex_instr *tex, Shader& shader)
       hw_coord_components[1] = nullptr;
    }
 
-   const int lod_index = nir_tex_instr_src_index(tex, nir_tex_src_lod);
-   if (lod_index >= 0) {
-      hw_coord_components[3] = vf.src(tex->src[lod_index].src, 0);
+   /* `LD` takes the sample index where it takes the LOD for single-sampled images. Here it's that of
+    * the stored fragment, with no FMask lookup: drivers using an FMask have to do that before
+    * (Gallium does, in `r600_nir_lower_tex_to_backend`).
+    */
+   const int lod_or_sample_index =
+      nir_tex_instr_src_index(tex,
+                              tex->op == nir_texop_txf_ms ? nir_tex_src_ms_index
+                                                          : nir_tex_src_lod);
+   if (lod_or_sample_index >= 0) {
+      hw_coord_components[3] = vf.src(tex->src[lod_or_sample_index].src, 0);
    }
 
    RegisterVec4::Swizzle hw_coord_swizzle{4, 4, 4, 4};
