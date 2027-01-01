@@ -314,7 +314,9 @@ terakan_nir_assign_vs_input_load_driver_location_and_sanitize(UNUSED nir_builder
             util_bitcount(terakan_shader_rtv_mapping_rtv_dsb_uncompacted_exports(*rtv_mapping) &
                           (color_attachment_bit - 1u));
          nir_intrinsic_set_base(intrinsic, hw_rtv_index);
-         /* SFN exports to the index from the location, not from the base. */
+         /* SFN exports to the index from the location, not from the base. As this drops the original
+          * location, the pass must be run only once.
+          */
          nir_io_semantics hw_semantics = semantics;
          hw_semantics.location = FRAG_RESULT_DATA0 + hw_rtv_index;
          nir_intrinsic_set_io_semantics(intrinsic, hw_semantics);
