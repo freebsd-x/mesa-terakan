@@ -554,9 +554,8 @@ terakan_vk_CmdDispatch(VkCommandBuffer const commandBuffer, uint32_t const group
    terakan_gfx_command_writer_emit_done(command_writer, packet);
 }
 
-/* TODO: A group count of 0 in the buffer can't be seen here and is given to the hardware as it is: whether that
- * is safe there is not known (a direct draw of no vertices was seen to hang a Turks; indirect
- * draws of none were not).
+/* A group count of 0 in the buffer can't be seen here and is given to the hardware as it is, which
+ * then does nothing (tested on Whistler, with each of the counts and all of them 0).
  */
 VKAPI_ATTR void VKAPI_CALL
 terakan_vk_CmdDispatchIndirect(VkCommandBuffer const commandBuffer, VkBuffer const bufferHandle,
