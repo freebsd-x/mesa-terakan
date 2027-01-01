@@ -54,6 +54,25 @@ VertexExportForFs::VertexExportForFs(VertexStageShader *parent,
 {
 }
 
+void
+VertexExportForFs::scan_output(unsigned location)
+{
+   switch (location) {
+   case VARYING_SLOT_PSIZ:
+   case VARYING_SLOT_EDGE:
+   case VARYING_SLOT_LAYER:
+   case VARYING_SLOT_VIEWPORT:
+      m_scanned_pos_exports |= 1;
+      break;
+   case VARYING_SLOT_CLIP_DIST0:
+   case VARYING_SLOT_CLIP_DIST1:
+      m_scanned_pos_exports |= 2 << (location - VARYING_SLOT_CLIP_DIST0);
+      break;
+   default:
+      break;
+   }
+}
+
 bool
 VertexExportForFs::do_store_output(const store_loc& store_info, nir_intrinsic_instr& intr)
 {
@@ -232,7 +251,13 @@ VertexExportForFs::emit_varying_pos(const store_loc& store_info,
                         << (4 * (store_info.location - VARYING_SLOT_CLIP_DIST0));
       m_clip_dist_write |= write_mask
                            << (4 * (store_info.location - VARYING_SLOT_CLIP_DIST0));
-      export_slot = m_cur_clip_pos++ + (m_out_point_size ? 1 : 0);
+      if (m_scanned_pos_exports) {
+         /* The distances may be stored in parts, and before the point size or the layer. */
+         const unsigned vector = 2u << (store_info.location - VARYING_SLOT_CLIP_DIST0);
+         export_slot = 1 + util_bitcount(m_scanned_pos_exports & (vector - 1));
+      } else {
+         export_slot = m_cur_clip_pos++ + (m_out_point_size ? 1 : 0);
+      }
       break;
    default:
       sfn_log << SfnLog::err << __func__ << "Unsupported location " << store_info.location
@@ -425,6 +450,8 @@ VertexShader::do_scan_instruction(nir_instr *instr)
    }
    case nir_intrinsic_store_output: {
       auto location = static_cast<gl_varying_slot>(nir_intrinsic_io_semantics(intr).location);
+
+      m_export_stage->scan_output(location);
 
       if (nir_intrinsic_io_semantics(intr).no_varying &&
           (location == VARYING_SLOT_CLIP_DIST0 || location == VARYING_SLOT_CLIP_DIST1)) {

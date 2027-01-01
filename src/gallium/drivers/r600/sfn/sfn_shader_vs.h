@@ -33,6 +33,9 @@ public:
 
    bool store_output(nir_intrinsic_instr& intr);
 
+   /* Called for every output before any of them is stored. */
+   virtual void scan_output(unsigned location) { (void)location; }
+
    virtual void finalize() = 0;
 
    virtual void get_shader_info(r600_shader *sh_info) const = 0;
@@ -61,6 +64,8 @@ public:
                      const pipe_stream_output_info *so_info,
                      const r600_shader_key& key);
 
+   void scan_output(unsigned location) override;
+
    void finalize() override;
 
    void get_shader_info(r600_shader *sh_info) const override;
@@ -86,6 +91,10 @@ private:
    uint8_t m_cc_dist_mask{0};
    uint8_t m_clip_dist_write{0};
    int m_cur_clip_pos{1};
+   /* Which position exports follow the position itself, as scanned: 1 - point size, layer and the
+    * like, 2 and 4 - the first and the last four clip and cull distances.
+    */
+   uint8_t m_scanned_pos_exports{0};
    bool m_writes_point_size{false};
    bool m_out_misc_write{false};
    bool m_vs_out_layer{false};
