@@ -636,7 +636,8 @@ terakan_physical_device_get_capabilities(
    properties_out->minStorageBufferOffsetAlignment = sizeof(uint32_t);
 
    properties_out->minTexelOffset = -8;
-   properties_out->maxTexelOffset = 8;
+   /* 5 bits with the sign, in half texels. */
+   properties_out->maxTexelOffset = 7;
 
    /* TODO(Triang3l): Texel gather offset range when extended image gather is enabled (need to
     * research the range given that the offsets come from a GPR vector).
