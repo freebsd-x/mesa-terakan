@@ -1058,6 +1058,25 @@ terakan_image_create_srv_descriptor(
     * case, as whether it's degraded depends on the dimensions of the mip itself in surfels.
     */
    uint32_t descriptor_pitch_texels = surface->levels[0].aligned_extent_surfels[0];
+   uint8_t descriptor_array_mode = surface->levels[0].array_mode;
+   if (origin_level != 0 && descriptor_array_mode == V_028C70_ARRAY_2D_TILED_THIN1 &&
+       surface_origin_level->array_mode == V_028C70_ARRAY_1D_TILED_THIN1) {
+      /* The kernel drivers require the mip address to have the alignment of the base level. That of
+       * a mip that is degraded to 1D tiling is less, except for the first one. So, here the fake base
+       * level is 1D-tiled too, with the pitch it needs itself.
+       */
+      assert(!(TERASCALE_FORMATS_EXPAND_3X & BITFIELD64_BIT(surface->format.format)) &&
+             "3x-expanded formats are always linear");
+      descriptor_array_mode = V_028C70_ARRAY_1D_TILED_THIN1;
+      unsigned const view_block_width_log2 =
+         is_size_compatible_uncompressed_view ? 0 : image_block_texels_log2[0];
+      descriptor_pitch_texels =
+         ALIGN_POT(DIV_ROUND_UP(descriptor_width, 1u << view_block_width_log2),
+                   terakan_image_alignments_1d_thin(
+                      descriptor_create_info->physical_device->tiling_info.pipe_interleave_bytes_log2,
+                      util_logbase2(terascale_format_bytes_per_block[surface->format.format]), false)
+                      .pitch_surfels);
+   }
    if (TERASCALE_FORMATS_EXPAND_3X & BITFIELD64_BIT(surface->format.format)) {
       descriptor_pitch_texels /= 3u;
    }
@@ -1075,7 +1094,7 @@ terakan_image_create_srv_descriptor(
                             S_030000_TEX_WIDTH(descriptor_width - 1);
    descriptor_out->srv[1] = S_030004_TEX_HEIGHT(descriptor_height - 1) |
                             S_030004_TEX_DEPTH(descriptor_depth_or_array_layers - 1) |
-                            S_030004_ARRAY_MODE(surface->levels[0].array_mode);
+                            S_030004_ARRAY_MODE(descriptor_array_mode);
    descriptor_out->srv[2] =
       descriptor_create_info->image_memory_va_shr8 + (uint32_t)surface->offset_in_memory_bytes_shr8;
    descriptor_out->srv[4] =
