@@ -322,6 +322,14 @@ terakan_nir_assign_vs_input_load_driver_location_and_sanitize(UNUSED nir_builder
          nir_intrinsic_set_io_semantics(intrinsic, hw_semantics);
          return true;
       }
+   } else if (semantics.location == FRAG_RESULT_DEPTH ||
+              semantics.location == FRAG_RESULT_STENCIL ||
+              semantics.location == FRAG_RESULT_SAMPLE_MASK) {
+      /* After those of all colors. SFN knows an output by its base, and if that were the same as of a
+       * color, only the one written last would be known, and its export possibly not enabled.
+       */
+      nir_intrinsic_set_base(intrinsic, TERAKAN_COLOR_HW_RTV_COUNT + semantics.location);
+      return true;
    }
    return false;
 }
