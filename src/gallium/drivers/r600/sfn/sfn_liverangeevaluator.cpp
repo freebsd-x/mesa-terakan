@@ -66,6 +66,8 @@ public:
    LiveRangeMap& m_live_range_map;
    RegisterAccess m_register_access;
 
+   std::vector<const Register *> m_unused_tex_results;
+
    int m_block{0};
    int m_line{0};
    int m_if_id{1};
@@ -262,6 +264,11 @@ LiveRangeInstrVisitor::visit(TexInstr *instr)
    sfn_log << SfnLog::merge << "Visit " << *instr << "\n";
    record_write(NO_ALU_BLOCK, instr->dst(), instr->all_dest_swizzle());
 
+   for (int i = 0; i < 4; ++i) {
+      if (instr->dest_swizzle(i) < 6 && !instr->dst()[i]->has_uses())
+         m_unused_tex_results.push_back(instr->dst()[i]);
+   }
+
    auto src = instr->src();
    record_read(NO_ALU_BLOCK, src, LiveRangeEntry::use_unspecified);
 
@@ -300,6 +307,15 @@ LiveRangeInstrVisitor::visit(Block *instr)
       if (i->end_group())
          ++m_line;
    }
+
+   /* Fetches may write their results in a different order than they are issued
+    * in, so the others in the clause can't write to the registers of results
+    * that are not used.
+    */
+   for (auto reg : m_unused_tex_results)
+      record_read(NO_ALU_BLOCK, reg, LiveRangeEntry::use_unspecified);
+   m_unused_tex_results.clear();
+
    sfn_log << SfnLog::merge << "End block\n";
 }
 

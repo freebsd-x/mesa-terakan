@@ -113,6 +113,9 @@ public:
 
    unsigned opcode() const { return m_opcode; }
 
+   static bool is_gather(Opcode op);
+   bool is_gather() const { return is_gather(m_opcode); }
+
    unsigned sampler_id() const { return m_sampler.resource_id(); }
    auto sampler_offset() const { return m_sampler.resource_offset(); }
    void set_sampler_offset(PRegister offs) { m_sampler.set_resource_offset(offs); }
@@ -150,7 +153,6 @@ private:
    bool propagate_death() override;
 
    static const char *opname(Opcode code);
-   static bool is_gather(Opcode op);
 
    void read_tex_coord_normalitazion(const std::string& next_token);
    void set_tex_param(const std::string& next_token);

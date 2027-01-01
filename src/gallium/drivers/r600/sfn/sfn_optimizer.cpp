@@ -166,6 +166,10 @@ DCEVisitor::visit(AluGroup *instr)
 void
 DCEVisitor::visit(TexInstr *instr)
 {
+   /* GATHER4 may write all results even if some of them are masked */
+   if (instr->is_gather() && instr->dst().has_uses())
+      return;
+
    progress |= remove_unused_vec_dest_components(instr);
 }
 
