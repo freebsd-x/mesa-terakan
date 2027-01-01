@@ -135,6 +135,8 @@ TexInstr::do_ready() const
 
    if (resource_offset() && !resource_offset()->ready(block_id(), index()))
       return false;
+   if (sampler_offset() && !sampler_offset()->ready(block_id(), index()))
+      return false;
    return m_src.ready(block_id(), index());
 }
 

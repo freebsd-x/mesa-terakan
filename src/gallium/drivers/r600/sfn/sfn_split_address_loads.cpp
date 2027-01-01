@@ -304,6 +304,14 @@ void AddressSplitVisitor::visit(Block *instr)
    m_last_ar_load = nullptr;
    m_current_addr = nullptr;
    m_last_ar_use.clear();
+   /* What an earlier block has loaded may not be there: it may have been skipped, or this one is
+    * in a loop and is reached from its end too.
+    */
+   for (int i = 0; i < 2; ++i) {
+      m_current_idx[i] = nullptr;
+      m_current_idx_src[i] = nullptr;
+      m_last_idx_use[i].clear();
+   }
    auto e = instr->end(); 
    while (m_block_iterator != e) {
       (*m_block_iterator)->accept(*this); 

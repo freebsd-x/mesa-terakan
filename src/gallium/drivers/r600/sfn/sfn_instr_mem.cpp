@@ -510,7 +510,8 @@ RatInstr::do_ready() const
       }
    }
 
-   return m_data.ready(block_id(), index()) && m_index.ready(block_id(), index());
+   return m_data.ready(block_id(), index()) && m_index.ready(block_id(), index()) &&
+          resource_ready(block_id(), index());
 }
 
 void
