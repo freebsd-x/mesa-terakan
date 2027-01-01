@@ -128,6 +128,16 @@ terakan_vk_BeginCommandBuffer(VkCommandBuffer const commandBuffer,
     */
    BITSET_ONES(command_buffer->graphics_state_is_dynamic);
 
+   /* No render pass instance yet, which not only what is done within one looks at: also barriers and
+    * queries do. What was recorded before may have been given up within one.
+    */
+   command_buffer->color_resolve_.attachments = 0;
+   command_buffer->multiview_.view_mask = 0;
+   command_buffer->multiview_.binding_views = false;
+   command_buffer->multiview_.color_attachments = 0;
+   command_buffer->multiview_.depth_stencil_bo = NULL;
+   command_buffer->depth_drawn_apart_.image = NULL;
+
    terakan_command_buffer_begin(&command_buffer->core);
 
    /* `terakan_command_buffer_begin` may fail, check the result. */
