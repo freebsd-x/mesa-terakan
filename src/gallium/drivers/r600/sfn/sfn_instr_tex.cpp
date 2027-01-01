@@ -377,7 +377,7 @@ TexInstr::set_tex_param(const std::string& token)
 bool
 TexInstr::from_nir(nir_tex_instr *tex, Shader& shader)
 {
-   Inputs src(*tex, shader.value_factory());
+   Inputs src(*tex, shader);
 
    if (nir_tex_instr_src_index(tex, nir_tex_src_backend1) != -1)
       return emit_lowered_tex(tex, src, shader);
@@ -1013,7 +1013,7 @@ enum backend2_ucm {
    backend2_ucm_lz = 1 << 8,
 };
 
-TexInstr::Inputs::Inputs(const nir_tex_instr& instr, ValueFactory& vf):
+TexInstr::Inputs::Inputs(const nir_tex_instr& instr, Shader& shader):
     sampler_deref(nullptr),
     texture_deref(nullptr),
     bias(nullptr),
@@ -1028,6 +1028,8 @@ TexInstr::Inputs::Inputs(const nir_tex_instr& instr, ValueFactory& vf):
     backend2(nullptr),
     opcode(ld)
 {
+   auto& vf = shader.value_factory();
+
    // sfn_log << SfnLog::tex << "Get Inputs with " << instr.coord_components
    // << " components\n";
 
@@ -1076,10 +1078,10 @@ TexInstr::Inputs::Inputs(const nir_tex_instr& instr, ValueFactory& vf):
          ms_index = vf.src(instr.src[i], 0);
          break;
       case nir_tex_src_texture_offset:
-         texture_offset = vf.src(instr.src[i], 0)->as_register();
+         texture_offset = shader.emit_load_to_register(vf.src(instr.src[i], 0));
          break;
       case nir_tex_src_sampler_offset:
-         sampler_offset = vf.src(instr.src[i], 0)->as_register();
+         sampler_offset = shader.emit_load_to_register(vf.src(instr.src[i], 0));
          break;
       case nir_tex_src_backend1:
          backend1 = &instr.src[i].src;
@@ -1160,7 +1162,9 @@ TexInstr::emit_tex_lod(nir_tex_instr *tex, Inputs& src, Shader& shader)
                            {1, 0, 7, 7},
                            src_coord,
                            tex->texture_index + shader.binding_layout().texture_resource_offset,
-                           src.texture_offset);
+                           src.texture_offset,
+                           tex->sampler_index,
+                           src.sampler_offset);
 
    shader.emit_instruction(irt);
    return true;

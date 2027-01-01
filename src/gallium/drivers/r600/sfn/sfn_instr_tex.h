@@ -66,7 +66,7 @@ public:
                                         num_tex_flag};
 
    struct Inputs {
-      Inputs(const nir_tex_instr& instr, ValueFactory& vf);
+      Inputs(const nir_tex_instr& instr, Shader& shader);
       const nir_variable *sampler_deref;
       const nir_variable *texture_deref;
       RegisterVec4 coord;
