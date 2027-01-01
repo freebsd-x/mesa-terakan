@@ -1076,7 +1076,7 @@ terakan_hw_config_sqk_emit_modified_srvs_vertex(
    }
 
    __bitset_andnot(stage->modified.srvs, stage->modified.srvs, stage->usage->srvs,
-                   TERAKAN_SRV_HW_COUNT_VERTEX);
+                   ARRAY_SIZE(srvs_to_emit));
 }
 
 static void
