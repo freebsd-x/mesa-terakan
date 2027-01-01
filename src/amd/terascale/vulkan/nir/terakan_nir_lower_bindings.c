@@ -406,6 +406,11 @@ terakan_nir_get_binding(nir_builder * const builder, nir_binding const * const b
          hw_binding.array_size = 1;
          hw_binding.base += array_index_const;
          hw_binding.array_index_opt = (nir_scalar){};
+      } else {
+         /* Only the definition is used further, so it has to be of that component alone. */
+         hw_binding.array_index_opt = nir_get_scalar(
+            nir_channel(builder, hw_binding.array_index_opt.def, hw_binding.array_index_opt.comp),
+            0);
       }
       /* TODO(Triang3l): Traverse additions and gather a constant offset that can be added to the
        * base, similarly to `nir_opt_offsets`, to avoid adding the constants using the ALU in cases
