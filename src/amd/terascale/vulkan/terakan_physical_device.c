@@ -742,7 +742,9 @@ terakan_physical_device_get_capabilities(
 
    /* VK_EXT_sample_locations (#144). */
    extensions_out->EXT_sample_locations = true;
-   properties_out->sampleLocationSampleCounts = rasterization_sample_counts;
+   /* Without multisampling, the hardware always samples at the center of the pixel. */
+   properties_out->sampleLocationSampleCounts =
+      rasterization_sample_counts & ~(VkSampleCountFlags)VK_SAMPLE_COUNT_1_BIT;
    properties_out->maxSampleLocationGridSize = (VkExtent2D){2, 2};
    properties_out->sampleLocationCoordinateRange[0] = 0.0f;
    properties_out->sampleLocationCoordinateRange[1] = 1.0f - 0x1.0p-4f;
