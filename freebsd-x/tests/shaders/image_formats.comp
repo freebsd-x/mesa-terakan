@@ -1,0 +1,16 @@
+#version 450
+/* shaderStorageImageExtendedFormats: formats that are said, of each kind. */
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0, r11f_g11f_b10f) uniform coherent image2D a;
+layout(set = 0, binding = 1, rg16f) uniform writeonly image2D b;
+layout(set = 0, binding = 2, rgb10_a2ui) uniform readonly uimage2D c;
+layout(set = 0, binding = 3, r8i) uniform coherent iimage2D d;
+layout(set = 0, binding = 4, rg8_snorm) uniform writeonly image2DArray e;
+void main() {
+   ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+   imageStore(a, p, vec4(p, 1, 1));
+   imageStore(d, p, imageLoad(d, p) + ivec4(imageLoad(c, p)));
+   memoryBarrierImage();
+   imageStore(b, p, imageLoad(a, p));
+   imageStore(e, ivec3(p, 1), vec4(imageLoad(d, p)));
+}

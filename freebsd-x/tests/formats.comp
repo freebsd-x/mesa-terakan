@@ -1,0 +1,42 @@
+#version 450
+#extension GL_EXT_shader_image_load_formatted : require
+/* Writes an image whose format isn't said, and reads it back in the same run; or with READ only
+ * reads it, which goes another way in the driver. KIND: 0 is for floats, 1 for uints, 2 for ints. */
+#if KIND == 0
+#define IMAGE image2D
+#define VEC vec4
+#define BITS floatBitsToUint
+#elif KIND == 1
+#define IMAGE uimage2D
+#define VEC uvec4
+#define BITS uvec4
+#else
+#define IMAGE iimage2D
+#define VEC ivec4
+#define BITS uvec4
+#endif
+layout(local_size_x = 8, local_size_y = 4) in;
+#ifdef READ
+layout(set = 0, binding = 0) uniform readonly IMAGE picture;
+#else
+layout(set = 0, binding = 0) uniform coherent IMAGE picture;
+#endif
+layout(set = 0, binding = 1) writeonly buffer Out { uvec4 seen[]; };
+layout(push_constant) uniform Push { int range; } push;
+void main() {
+   ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+#ifndef READ
+   ivec4 n = (ivec4(p.x + p.y * 5) + ivec4(0, 3, 6, 9)) % 16;
+#if KIND == 0
+   /* 0: 0 to 1; 1: -1 to 1; 2: others; 3: others, not negative */
+   vec4 v = push.range == 0 ? vec4(n) / 15.0 : push.range == 1 ? vec4(n) / 7.5 - 1.0 : push.range == 2 ? vec4(n) * 0.75 - 4.0 : vec4(n) * 0.75;
+#elif KIND == 1
+   uvec4 v = uvec4(n) * uvec4(8, 8, 8, 1) + uvec4(p.y); v.w &= 3;
+#else
+   ivec4 v = n * 8 - 64 + p.y;
+#endif
+   imageStore(picture, p, v);
+   memoryBarrierImage();
+#endif
+   seen[p.y * 16 + p.x] = BITS(imageLoad(picture, p));
+}
