@@ -1,0 +1,25 @@
+#version 450
+layout(local_size_x = 1) in;
+layout(set = 0, binding = 0) buffer Out { uint v[]; } out_;
+// The read ones are of one picture, and the written ones are of another.
+layout(set = 0, binding = 1, r32ui) uniform readonly uimageCube read_cube;
+layout(set = 0, binding = 2, r32ui) uniform readonly uimageCubeArray read_cubes;
+layout(set = 0, binding = 3, r32ui) uniform coherent uimageCube cube;
+layout(set = 0, binding = 4, r32ui) uniform coherent uimageCubeArray cubes;
+void main() {
+   ivec3 p = ivec3(gl_GlobalInvocationID);
+   uint i = uint(p.z * 16 + p.y * 4 + p.x);
+   out_.v[i] = imageLoad(read_cube, p).x;
+   out_.v[96u + i] = imageLoad(read_cubes, p + ivec3(0, 0, 6)).x;
+   imageStore(cube, p, uvec4(1000u + i));
+   imageAtomicExchange(cubes, p, 2000u + i);
+   out_.v[192u + i] = imageLoad(cube, p).x;
+   if (i == 0u) {
+      // After the 4 cubes put out, the 3 of the written picture and the 3 of the read one.
+      ivec3 s = imageSize(read_cubes);
+      ivec2 t = imageSize(read_cube);
+      out_.v[960] = uint(s.x); out_.v[961] = uint(s.y); out_.v[962] = uint(s.z);
+      out_.v[963] = uint(t.x); out_.v[964] = uint(t.y);
+   }
+   out_.v[288u + i] = imageAtomicAdd(cubes, p, 500u);
+}
