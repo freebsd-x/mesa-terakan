@@ -678,6 +678,9 @@ void
 terakan_hw_config_shared_reset(struct terakan_hw_config_shared * const config,
                                struct terakan_physical_device_chip_info const * const chip_info)
 {
+   /* What is emitted for an indirect buffer, and for the first draw or dispatch, depends on it. */
+   config->is_compute_active_ = false;
+
    /* No active VK_QUERY_TYPE_PIPELINE_STATISTICS or VK_QUERY_TYPE_TRANSFORM_FEEDBACK_STREAM_EXT */
    config->pipelinestat_streamoutstats_enable_ = false;
 
