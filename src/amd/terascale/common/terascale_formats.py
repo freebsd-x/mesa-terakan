@@ -326,8 +326,9 @@ class FormatRepresentation:
         # For combined depth and stencil, this is the depth number type if not void, or the stencil
         # number type otherwise.
         self.all_channels_number_type = None
-        # The stencil component is always in the green swizzle, like in Direct3D and in
-        # `util_format_description` (not in red unlike in OpenGL and Vulkan).
+        # The stencil component is in the green swizzle if there's depth too, like in Direct3D and in
+        # `util_format_description`, but in red in stencil-only formats, as needed for the stencil
+        # aspect in Vulkan (and unlike in `util_format_description`, where it's always in green).
         self.swizzles = [
             u_format_parse.SWIZZLE_0,
             u_format_parse.SWIZZLE_0,
@@ -535,6 +536,10 @@ def get_format_representation_r89xx(pipe_format):
     for swizzle_index, swizzle in enumerate(pipe_format.le_swizzles):
         if swizzle != u_format_parse.SWIZZLE_NONE:
             representation.swizzles[swizzle_index] = swizzle
+    if (pipe_format.colorspace == u_format_parse.ZS
+        and pipe_format.le_swizzles[0] == u_format_parse.SWIZZLE_NONE):
+        representation.swizzles[0] = representation.swizzles[1]
+        representation.swizzles[1] = u_format_parse.SWIZZLE_0
 
     return representation
 
