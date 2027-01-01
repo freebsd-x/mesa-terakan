@@ -417,9 +417,7 @@ terakan_physical_device_get_capabilities(
    /* TODO(Triang3l): sampleRateShading. */
    features_out->dualSrcBlend = true;
    features_out->logicOp = true;
-   /* TODO: multiDrawIndirect, which works, but not before draws with 0 instances are skipped (see
-    * `terakan_vk_draw_indirect`): programs that use it often hide what they cull that way.
-    */
+   features_out->multiDrawIndirect = true;
    features_out->drawIndirectFirstInstance = true;
    features_out->depthClamp = true;
    features_out->depthBiasClamp = true;
@@ -611,8 +609,7 @@ terakan_physical_device_get_capabilities(
 
    properties_out->maxDrawIndexedIndexValue = UINT32_MAX;
 
-   /* `UINT32_MAX` with multiDrawIndirect. */
-   properties_out->maxDrawIndirectCount = 1;
+   properties_out->maxDrawIndirectCount = UINT32_MAX;
 
    properties_out->maxSamplerLodBias = 0x1.0p5f - 0x1.0p-8f;
    properties_out->maxSamplerAnisotropy = 0x1.0p4f;
