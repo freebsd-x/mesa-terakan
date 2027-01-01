@@ -451,7 +451,7 @@ terakan_physical_device_get_capabilities(
    features_out->shaderCullDistance = true;
    /* TODO(Triang3l): shaderFloat64. */
    /* TODO(Triang3l): shaderResourceMinLod. */
-   /* TODO(Triang3l): variableMultisampleRate. */
+   features_out->variableMultisampleRate = true;
    features_out->inheritedQueries = true;
 
    properties_out->apiVersion = TERAKAN_API_VERSION;
