@@ -621,6 +621,11 @@ TexInstr::emit_tex_sample(nir_tex_instr *tex, Shader& shader)
       tex->op == nir_texop_txl
          ? &tex->src[nir_tex_instr_src_index(tex, nir_tex_src_lod)].src
          : nullptr;
+   const int offset_index = nir_tex_instr_src_index(tex, nir_tex_src_offset);
+   /* Offsets that aren't constant are possible only for gathering. */
+   const bool offset_in_register =
+      offset_index >= 0 && !nir_src_is_const(tex->src[offset_index].src);
+   assert(!offset_in_register || tex->op == nir_texop_tg4);
    const bool lod_src_is_zero =
       lod_src && nir_src_is_const(*lod_src) && nir_src_as_const_value(*lod_src)->u32 == 0;
 
@@ -637,10 +642,11 @@ TexInstr::emit_tex_sample(nir_tex_instr *tex, Shader& shader)
       opcode = tex->is_shadow ? sample_c_g : sample_g;
       break;
    case nir_texop_tg4:
-      /* Only with offsets that are constant, others (`shaderImageGatherExtended`) need
-       * `SET_TEXTURE_OFFSETS` and `gather4_o`.
-       */
-      opcode = tex->is_shadow ? gather4_c : gather4;
+      if (offset_in_register) {
+         opcode = tex->is_shadow ? gather4_c_o : gather4_o;
+      } else {
+         opcode = tex->is_shadow ? gather4_c : gather4;
+      }
       break;
    default:
       return false;
@@ -745,8 +751,23 @@ TexInstr::emit_tex_sample(nir_tex_instr *tex, Shader& shader)
       irt->set_tex_flag(z_unnormalized);
    }
 
-   const int offset_index = nir_tex_instr_src_index(tex, nir_tex_src_offset);
-   if (offset_index >= 0) {
+   if (offset_in_register) {
+      nir_src& offset_src = tex->src[offset_index].src;
+      RegisterVec4::Swizzle offset_swizzle{4, 4, 4, 4};
+      for (uint8_t i = 0; i < offset_src.ssa->num_components; ++i) {
+         offset_swizzle[i] = i;
+      }
+      const RegisterVec4 empty_dst(0, false, {0, 0, 0, 0}, pin_group);
+      const auto set_offsets_ir =
+         new TexInstr(set_offsets,
+                      empty_dst,
+                      {7, 7, 7, 7},
+                      vf.src_vec4(offset_src, pin_group, offset_swizzle),
+                      0,
+                      nullptr);
+      set_offsets_ir->set_always_keep();
+      irt->add_prepare_instr(set_offsets_ir);
+   } else if (offset_index >= 0) {
       irt->set_coord_offsets(&tex->src[offset_index].src);
    }
 
