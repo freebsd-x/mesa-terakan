@@ -443,7 +443,10 @@ terakan_physical_device_get_capabilities(
    features_out->shaderStorageImageExtendedFormats = true;
    features_out->shaderStorageImageReadWithoutFormat = true;
    features_out->shaderStorageImageWriteWithoutFormat = true;
-   /* TODO(Triang3l): Shader binding array dynamic indexing. */
+   features_out->shaderUniformBufferArrayDynamicIndexing = true;
+   features_out->shaderSampledImageArrayDynamicIndexing = true;
+   features_out->shaderStorageBufferArrayDynamicIndexing = true;
+   features_out->shaderStorageImageArrayDynamicIndexing = true;
    features_out->shaderClipDistance = true;
    features_out->shaderCullDistance = true;
    /* TODO(Triang3l): shaderFloat64. */
