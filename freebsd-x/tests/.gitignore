@@ -20,3 +20,6 @@ gather
 shared
 inputs
 depths
+required
+shapes
+flushes

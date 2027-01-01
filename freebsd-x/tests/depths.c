@@ -12,6 +12,7 @@
 #include "depths_write_frag.h"
 #include "depths_read_frag.h"
 #include "depths_stencil_frag.h"
+#include "shared_comp.h"
 
 #define MUST(call) do { VkResult r_ = (call); if (r_ != VK_SUCCESS) { printf("FAIL  %s = %d\n", #call, r_); return 2; } } while (0)
 enum { W = 24, H = 20, SX = 3, SY = 1, DX = 9, DY = 6, CW = 11, CH = 10, CLEAR = 40000, CLEAR_STENCIL = 200, BAND = 3 };
@@ -179,6 +180,39 @@ int main(void)
    if (make_pass(&plain_pass, VK_SAMPLE_COUNT_1_BIT, VK_ATTACHMENT_LOAD_OP_DONT_CARE)) return 2;
    VkPipeline reader[2];
    if (make_pipeline(&reader[0], layout, plain_pass, vert, read, VK_SAMPLE_COUNT_1_BIT, ~0u, 0) || make_pipeline(&reader[1], layout, plain_pass, vert, read_stencil, VK_SAMPLE_COUNT_1_BIT, ~0u, 0)) return 2;
+   /* A compute program, run just before each copy: the storage buffer it has bound mustn't be taken for
+    * a picture to draw to. */
+   VkBufferCreateInfo const sbci = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = 4 * 3 * 64 * 8, .usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT};
+   VkBuffer storage;
+   MUST(vkCreateBuffer(device, &sbci, NULL, &storage));
+   vkGetBufferMemoryRequirements(device, storage, &req);
+   VkMemoryAllocateInfo const smai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = req.size, .memoryTypeIndex = memory_type(req.memoryTypeBits, 0)};
+   VkDeviceMemory storage_memory;
+   MUST(vkAllocateMemory(device, &smai, NULL, &storage_memory));
+   MUST(vkBindBufferMemory(device, storage, storage_memory, 0));
+   VkDescriptorSetLayoutBinding const sbind = {.binding = 0, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_COMPUTE_BIT};
+   VkDescriptorSetLayoutCreateInfo const sslci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 1, .pBindings = &sbind};
+   VkDescriptorSetLayout storage_set_layout;
+   MUST(vkCreateDescriptorSetLayout(device, &sslci, NULL, &storage_set_layout));
+   VkPipelineLayoutCreateInfo const splci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1, .pSetLayouts = &storage_set_layout};
+   VkPipelineLayout compute_layout;
+   MUST(vkCreatePipelineLayout(device, &splci, NULL, &compute_layout));
+   VkDescriptorPoolSize const sps = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1};
+   VkDescriptorPoolCreateInfo const sdpci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = 1, .poolSizeCount = 1, .pPoolSizes = &sps};
+   VkDescriptorPool storage_pool;
+   MUST(vkCreateDescriptorPool(device, &sdpci, NULL, &storage_pool));
+   VkDescriptorSetAllocateInfo const sdsai = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, .descriptorPool = storage_pool, .descriptorSetCount = 1, .pSetLayouts = &storage_set_layout};
+   VkDescriptorSet storage_set;
+   MUST(vkAllocateDescriptorSets(device, &sdsai, &storage_set));
+   VkDescriptorBufferInfo const dbi = {storage, 0, VK_WHOLE_SIZE};
+   VkWriteDescriptorSet const sw = {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = storage_set, .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &dbi};
+   vkUpdateDescriptorSets(device, 1, &sw, 0, NULL);
+   VkShaderModule compute;
+   if (make_module(&compute, shared_comp, sizeof(shared_comp))) return 2;
+   VkComputePipelineCreateInfo const cpi = {.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, .stage = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = compute, .pName = "main"}, .layout = compute_layout};
+   VkPipeline dispatcher;
+   MUST(vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &cpi, NULL, &dispatcher));
+
    static struct { VkFormat format; char const * name; int stencil; } const formats[] = {{VK_FORMAT_D16_UNORM, "D16", 0}, {VK_FORMAT_X8_D24_UNORM_PACK32, "D24", 0}, {VK_FORMAT_D32_SFLOAT, "D32F", 0}, {VK_FORMAT_D24_UNORM_S8_UINT, "D24 S8", 1}, {VK_FORMAT_D32_SFLOAT_S8_UINT, "D32F S8", 1}};
    int failed = 0;
    for (int f = 0; f < 5; ++f) {
@@ -242,6 +276,23 @@ int main(void)
             }
          }
          vkCmdEndRenderPass(cb);
+         wait_for_all(cb);
+         /* A draw to a color picture, so there is one to go back to, and the compute program. */
+         VkRect2D const all = {{0, 0}, {W, H}};
+         int32_t const first = 0;
+         rbi.renderPass = plain_pass;
+         rbi.framebuffer = plain_fb[0][0];
+         vkCmdBeginRenderPass(cb, &rbi, VK_SUBPASS_CONTENTS_INLINE);
+         vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, reader[0]);
+         vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &set[0], 0, NULL);
+         vkCmdPushConstants(cb, layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, 4, &first);
+         vkCmdSetScissor(cb, 0, 1, &all);
+         vkCmdDraw(cb, 3, 1, 0, 0);
+         vkCmdEndRenderPass(cb);
+         wait_for_all(cb);
+         vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, dispatcher);
+         vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, compute_layout, 0, 1, &storage_set, 0, NULL);
+         vkCmdDispatch(cb, 3, 1, 1);
          wait_for_all(cb);
          VkImageSubresourceLayers const layers = {aspects, 0, 0, 1};
          VkImageCopy const copy = {.srcSubresource = layers, .srcOffset = {SX, SY, 0}, .dstSubresource = layers, .dstOffset = {DX, DY, 0}, .extent = {CW, CH, 1}};
