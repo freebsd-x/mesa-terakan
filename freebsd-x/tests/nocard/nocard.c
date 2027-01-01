@@ -3,9 +3,14 @@
  * compiled to:
  *   cc -shared -fPIC -o nocard.so nocard.c -I/usr/local/include -I/usr/local/include/libdrm
  *   LD_PRELOAD=./nocard.so NOCARD_FILE=/some/new/file R600_NIR_DEBUG=steps ./a-try
+ * NOCARD_CHECK=/a/library.so: what is submitted is looked through as FreeBSD-X's kernel driver does
+ * before the card gets it, by that driver's own code, which builds as an ordinary library:
+ *   cc -shared -fPIC -o xr_cs.so xr_cs.c        (xr_cs.c and xr_cs.h of xdrm's radeon driver)
  */
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -48,6 +53,48 @@ drmVersionPtr drmGetVersion(int fd)
 }
 void drmFreeVersion(drmVersionPtr v) { if (v) { free(v->name); free(v); } }
 
+/* As in the kernel driver's xr_cs.h. */
+struct xr_cs_buf { uint64_t at, size; uint32_t * uses; };
+struct xr_cs_card { uint32_t pipes, group, backends; bool compute; };
+struct xr_cs_why { char const * what; uint32_t word, value, op; };
+
+static int check(struct drm_radeon_cs const * const cs)
+{
+   static bool (*xr_cs_check)(uint32_t *, uint32_t, struct xr_cs_buf const *, uint32_t, struct xr_cs_card const *, struct xr_cs_why *);
+   char const * const library = getenv("NOCARD_CHECK");
+   if (library == NULL) return 0;
+   if (xr_cs_check == NULL) {
+      void * const opened = dlopen(library, RTLD_NOW);
+      if (opened != NULL) *(void **)&xr_cs_check = dlsym(opened, "xr_cs_check");
+      if (xr_cs_check == NULL) { fprintf(stderr, "nocard: %s\n", dlerror()); exit(3); }
+   }
+   __u64 const * const chunks = (__u64 const *)(uintptr_t)cs->chunks;
+   static struct xr_cs_buf named[4096];
+   uint32_t named_count = 0, count = 0, * words = NULL;
+   for (__u32 c = 0; c < cs->num_chunks; ++c) {
+      struct drm_radeon_cs_chunk const * const chunk = (void const *)(uintptr_t)chunks[c];
+      void const * const data = (void const *)(uintptr_t)chunk->chunk_data;
+      if (chunk->chunk_id == RADEON_CHUNK_ID_RELOCS) {
+         struct drm_radeon_cs_reloc const * const relocs = data;
+         named_count = chunk->length_dw / (sizeof(*relocs) / 4);
+         if (named_count > 4096) return -ENOMEM;
+         for (uint32_t i = 0; i < named_count; ++i)
+            named[i] = (struct xr_cs_buf){.at = (uint64_t)(relocs[i].handle + 1) << 28, .size = (bos[relocs[i].handle].size + 4095) & ~(uint64_t)4095};
+      } else if (chunk->chunk_id == RADEON_CHUNK_ID_IB) {
+         count = chunk->length_dw;
+         words = malloc((size_t)count * 4 + 4);
+         memcpy(words, data, (size_t)count * 4);
+      }
+   }
+   struct xr_cs_card const card = {.pipes = 4, .group = 256, .backends = 2, .compute = true};
+   struct xr_cs_why why;
+   bool const fine = xr_cs_check(words, count, named, named_count, &card, &why);
+   if (fine) printf("nocard: %u words let through\n", count);
+   else printf("nocard: REFUSED: %s (word %u: %08x, command %02x)\n", why.what, why.word, why.value, why.op);
+   free(words);
+   return fine ? 0 : -EINVAL;
+}
+
 int drmCommandWriteRead(int fd, unsigned long command, void * data, unsigned long size)
 {
    (void)size;
@@ -79,7 +126,7 @@ int drmCommandWriteRead(int fd, unsigned long command, void * data, unsigned lon
       /* NOCARD_CS=1: the packets' dwords are printed. */
       struct drm_radeon_cs const * const cs = data;
       __u64 const * const chunks = (__u64 const *)(uintptr_t)cs->chunks;
-      if (getenv("NOCARD_CS") == NULL) return 0;
+      if (getenv("NOCARD_CS") == NULL) return check(cs);
       for (__u32 c = 0; c < cs->num_chunks; ++c) {
          struct drm_radeon_cs_chunk const * const chunk = (void const *)(uintptr_t)chunks[c];
          if (chunk->chunk_id != RADEON_CHUNK_ID_IB) continue;
@@ -88,7 +135,7 @@ int drmCommandWriteRead(int fd, unsigned long command, void * data, unsigned lon
          for (__u32 i = 0; i < chunk->length_dw; ++i) printf(" %08x", dw[i]);
          printf("\n");
       }
-      return 0;
+      return check(cs);
    }
    default:
       return 0;
