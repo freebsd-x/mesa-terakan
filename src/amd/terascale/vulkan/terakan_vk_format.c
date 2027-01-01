@@ -140,8 +140,12 @@ terakan_vk_GetPhysicalDeviceFormatProperties2(UNUSED VkPhysicalDevice const phys
              * R8xx+ chip rather than exclusively mean the specific chip family, and as of this
              * writing, the Gallium R600 driver forces tiling for storage images on all chips due to
              * incorrect addressing in the hardware when the array mode is linear.
+             *
+             * Depth and stencil formats are not offered for it, writing X8_D24 gives wrong values,
+             * and Vulkan doesn't require that for any of them.
              */
-            if (image_sq_vertex_fetch) {
+            if (image_sq_vertex_fetch &&
+                !(format_aspects & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT))) {
                image_tiled_only_features |= VK_FORMAT_FEATURE_2_STORAGE_IMAGE_BIT |
                                             VK_FORMAT_FEATURE_2_STORAGE_READ_WITHOUT_FORMAT_BIT |
                                             VK_FORMAT_FEATURE_2_STORAGE_WRITE_WITHOUT_FORMAT_BIT;
