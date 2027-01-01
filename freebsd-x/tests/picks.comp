@@ -1,0 +1,39 @@
+#version 450
+/* Takes one of each array by a number that isn't constant (the shader...ArrayDynamicIndexing
+ * features): HOW 0 is a push constant, 1 a loop's counter, 2 a number from a buffer, plus one that
+ * is computed. 16 numbers go out for each. */
+layout(local_size_x = 1) in;
+layout(constant_id = 0) const int HOW = 0;
+layout(push_constant) uniform Push { int which; } push;
+layout(set = 0, binding = 0) uniform sampler2D pictures[4];
+layout(set = 0, binding = 1) uniform Numbers { uvec4 v; } numbers[4];
+layout(set = 0, binding = 2) buffer Stores { uint a, b, rest[]; } stores[4];
+layout(set = 0, binding = 3, r32ui) uniform uimage2D images[4];
+layout(set = 0, binding = 4, r32ui) uniform writeonly uimage2D seen;
+layout(set = 0, binding = 5) uniform texture2D plain[4];
+layout(set = 0, binding = 6) uniform sampler samplers[4];
+layout(set = 0, binding = 7) uniform Where { ivec4 at; } where;
+void say(int at, uint number) { imageStore(seen, ivec2(at, 0), uvec4(number)); }
+void take(int i, int out_at) {
+   say(out_at + 0, uint(textureLod(pictures[i], vec2(0.5), 0.0).x * 255.0 + 0.5));
+   say(out_at + 1, uint(texelFetch(pictures[i], ivec2(0), 0).y * 255.0 + 0.5));
+   say(out_at + 2, uint(textureSize(pictures[i], 0).x));
+   say(out_at + 3, numbers[i].v.x);
+   say(out_at + 4, numbers[i].v.w);
+   say(out_at + 5, stores[i].a);
+   say(out_at + 6, uint(stores[i].rest.length()));
+   stores[i].b = 1000u + uint(i);
+   say(out_at + 7, atomicAdd(stores[i].rest[0], 5u));
+   say(out_at + 8, imageLoad(images[i], ivec2(0)).x);
+   imageStore(images[i], ivec2(1, 0), uvec4(2000u + uint(i)));
+   say(out_at + 9, imageAtomicAdd(images[i], ivec2(2, 0), 7u));
+   say(out_at + 10, uint(imageSize(images[i]).x));
+   /* One picture with each sampler: what is beside it tells them apart. */
+   say(out_at + 11, uint(textureLod(sampler2D(plain[3 - i], samplers[i]), vec2(-0.25, 0.5), 0.0).w * 255.0 + 0.5));
+   say(out_at + 12, uint(textureLod(sampler2D(plain[3 - i], samplers[i]), vec2(0.5), 0.0).x * 255.0 + 0.5));
+}
+void main() {
+   if (HOW == 0) take(push.which, push.which * 16);
+   else if (HOW == 1) for (int i = 0; i < 4; ++i) take(i, i * 16);
+   else { int i = where.at[push.which] ^ 3; take(i, i * 16); }
+}
