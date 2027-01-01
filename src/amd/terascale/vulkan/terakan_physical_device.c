@@ -439,7 +439,7 @@ terakan_physical_device_get_capabilities(
     */
    features_out->fragmentStoresAndAtomics = true;
    /* TODO(Triang3l): shaderTessellationAndGeometryPointSize. */
-   /* TODO(Triang3l): Possibly shaderImageGatherExtended. */
+   features_out->shaderImageGatherExtended = true;
    /* TODO(Triang3l): Shader storage image format features. */
    /* TODO(Triang3l): Shader binding array dynamic indexing. */
    features_out->shaderClipDistance = true;
@@ -639,9 +639,8 @@ terakan_physical_device_get_capabilities(
    /* 5 bits with the sign, in half texels. */
    properties_out->maxTexelOffset = 7;
 
-   /* TODO(Triang3l): Texel gather offset range when extended image gather is enabled (need to
-    * research the range given that the offsets come from a GPR vector).
-    */
+   properties_out->minTexelGatherOffset = -8;
+   properties_out->maxTexelGatherOffset = 7;
 
    /* TODO(Triang3l): Interpolation offset properties when sample-rate shading is enabled. */
 

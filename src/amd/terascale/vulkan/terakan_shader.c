@@ -429,6 +429,7 @@ terakan_nir_from_spirv_pre_link(struct terakan_device * const device, size_t con
    static nir_lower_tex_options const lower_tex_options = {
       .lower_txp = ~0u,
       .lower_txf_offset = true,
+      .lower_tg4_offsets = true,
       .lower_invalid_implicit_lod = true,
       .optimize_txd = true,
    };
