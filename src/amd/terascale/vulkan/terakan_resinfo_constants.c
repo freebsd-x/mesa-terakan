@@ -93,6 +93,19 @@ terakan_resinfo_constants_apply(struct terakan_gfx_command_writer * const comman
                   constant = (G_030014_LAST_ARRAY(srv_descriptor->srv[5]) -
                               G_030014_BASE_ARRAY(srv_descriptor->srv[5]) + 1u) /
                              6u;
+                  assert(constant <= TERAKAN_RESINFO_CONSTANTS_TEXTURE_CUBE_ELEMENTS_MASK);
+               }
+               for (unsigned component_index = 0; component_index < 4; ++component_index) {
+                  /* DST_SEL_X, Y, Z and W are 3 bits each from the bit 16. */
+                  unsigned const dst_sel =
+                     (srv_descriptor->srv[4] >> (16 + 3 * component_index)) & 0x7;
+                  if (dst_sel == V_030010_SQ_SEL_0) {
+                     constant |= BITFIELD_BIT(TERAKAN_RESINFO_CONSTANTS_TEXTURE_ZERO_SHIFT +
+                                              component_index);
+                  } else if (dst_sel == V_030010_SQ_SEL_1) {
+                     constant |=
+                        BITFIELD_BIT(TERAKAN_RESINFO_CONSTANTS_TEXTURE_ONE_SHIFT + component_index);
+                  }
                }
             }
          }

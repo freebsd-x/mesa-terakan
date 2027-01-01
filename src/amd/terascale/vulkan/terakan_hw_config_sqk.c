@@ -842,7 +842,10 @@ terakan_hw_config_sqk_integer_border_color(uint32_t const border_format, bool co
       } else if (is_r9xx) {
          color_out[component_index] = 1;
       } else {
-         bool const is_signed = ((border_format >> (2 * component_index)) & 0x3) != 0;
+         /* The signedness of the components that the format doesn't have is not set, but they may
+          * be taken from the registers as if they had that of the format.
+          */
+         bool const is_signed = (border_format & 0xFF) != 0;
          uint32_t const max_value =
             UINT32_MAX >> (32 - bits[component_index] + (is_signed ? 1 : 0));
          color_out[component_index] = fui((float)(1.0 / (double)max_value));

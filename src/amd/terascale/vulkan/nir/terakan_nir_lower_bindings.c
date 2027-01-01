@@ -534,7 +534,8 @@ terakan_nir_gather_resinfo_constants_usage_cube_elements_or_buffer_size_instr(
          }
          return true;
       }
-      if (tex->op != nir_texop_txs) {
+      bool const is_color_gather = tex->op == nir_texop_tg4 && !tex->is_shadow;
+      if (tex->op != nir_texop_txs && !is_color_gather) {
          return false;
       }
       int const texture_handle_src_index = nir_tex_instr_src_index(tex, nir_tex_src_texture_handle);
@@ -549,7 +550,8 @@ terakan_nir_gather_resinfo_constants_usage_cube_elements_or_buffer_size_instr(
          }
          get_binding_function = state->get_binding_functions->uniform_texel_buffer;
       } else {
-         if (!(tex->sampler_dim == GLSL_SAMPLER_DIM_CUBE && tex->is_array &&
+         if (!is_color_gather &&
+             !(tex->sampler_dim == GLSL_SAMPLER_DIM_CUBE && tex->is_array &&
                (nir_def_components_read(&tex->def) & BITFIELD_BIT(2)))) {
             return false;
          }
@@ -973,6 +975,53 @@ terakan_nir_load_resinfo_constants_cube_elements_or_buffer_size(
       .base = (uint16_t)sizeof(uint32_t) * constant_dword_index, .format = PIPE_FORMAT_R32_UINT);
 }
 
+static nir_def *
+terakan_nir_load_resinfo_constants_cube_elements(
+   nir_builder * const builder, uint8_t const mutable_srv_index_base, nir_def * const array_index,
+   bool const include_helpers, struct terakan_nir_lower_bindings_state * const state)
+{
+   return nir_iand_imm(builder,
+                       terakan_nir_load_resinfo_constants_cube_elements_or_buffer_size(
+                          builder, mutable_srv_index_base, array_index, include_helpers, state),
+                       TERAKAN_RESINFO_CONSTANTS_TEXTURE_CUBE_ELEMENTS_MASK);
+}
+
+/* The hardware gathers texels even if the component of the view is the constant 0 or 1 (tested on
+ * Whistler).
+ */
+static void
+terakan_nir_lower_bindings_tg4_constant_component(
+   nir_builder * const builder, nir_tex_instr * const tex, uint8_t const mutable_srv_index_base,
+   nir_def * const array_index_or_null, struct terakan_nir_lower_bindings_state * const state)
+{
+   assert(tex->op == nir_texop_tg4);
+   assert(!tex->is_shadow);
+
+   builder->cursor = nir_after_instr(&tex->instr);
+
+   nir_def * const constants = terakan_nir_load_resinfo_constants_cube_elements_or_buffer_size(
+      builder, mutable_srv_index_base,
+      array_index_or_null != NULL ? array_index_or_null : nir_imm_zero(builder, 1, 32),
+      !tex->skip_helpers, state);
+   nir_def * const is_zero = nir_test_mask(
+      builder, constants,
+      BITFIELD_BIT(TERAKAN_RESINFO_CONSTANTS_TEXTURE_ZERO_SHIFT + tex->component));
+   nir_def * const is_one = nir_test_mask(
+      builder, constants,
+      BITFIELD_BIT(TERAKAN_RESINFO_CONSTANTS_TEXTURE_ONE_SHIFT + tex->component));
+
+   unsigned const bit_size = tex->def.bit_size;
+   nir_def * const one = nir_alu_type_get_base_type(tex->dest_type) == nir_type_float
+                            ? nir_imm_floatN_t(builder, 1.0, bit_size)
+                            : nir_imm_intN_t(builder, 1, bit_size);
+   nir_def * const result =
+      nir_bcsel(builder, is_one, one,
+                nir_bcsel(builder, is_zero, nir_imm_zero(builder, 1, bit_size), &tex->def));
+   nir_def_rewrite_uses_after(&tex->def, result);
+
+   builder->cursor = nir_before_instr(&tex->instr);
+}
+
 /* Returns 0 in case of failure. */
 static unsigned
 terakan_nir_atomic_uav_op(nir_atomic_op const atomic_op, bool const result_used, bool const is_r9xx)
@@ -1311,7 +1360,7 @@ terakan_nir_lower_bindings_instr_tex(nir_builder * const builder, nir_tex_instr 
              *     "If `Level of Detail` is greater than or equal to
              *     `VkImageSubresourceRange::levelCount`, the result is undefined."
              */
-            layer_count = terakan_nir_load_resinfo_constants_cube_elements_or_buffer_size(
+            layer_count = terakan_nir_load_resinfo_constants_cube_elements(
                builder, hw_mutable_srv_binding.base, hw_binding_array_index, include_helpers,
                state);
             if (!(components_read & BITFIELD_MASK(2))) {
@@ -1419,6 +1468,11 @@ terakan_nir_lower_bindings_instr_tex(nir_builder * const builder, nir_tex_instr 
                   if (hw_mutable_srv_binding.array_index_opt.def != NULL) {
                      nir_tex_instr_add_src(tex, nir_tex_src_texture_offset,
                                            hw_mutable_srv_binding.array_index_opt.def);
+                  }
+                  if (tex->op == nir_texop_tg4 && !tex->is_shadow) {
+                     terakan_nir_lower_bindings_tg4_constant_component(
+                        builder, tex, hw_mutable_srv_binding.base,
+                        hw_mutable_srv_binding.array_index_opt.def, state);
                   }
                }
             }
@@ -2070,7 +2124,7 @@ terakan_nir_lower_bindings_instr_image_size(nir_builder * const builder,
    if (dimensionality == GLSL_SAMPLER_DIM_CUBE && is_array) {
       unsigned const components_read = nir_def_components_read(&intrinsic->def);
       if (components_read & BITFIELD_BIT(2)) {
-         layer_count = terakan_nir_load_resinfo_constants_cube_elements_or_buffer_size(
+         layer_count = terakan_nir_load_resinfo_constants_cube_elements(
             builder, mutable_srv_binding.base, binding_array_index, include_helpers, state);
          if (!(components_read & BITFIELD_MASK(2))) {
             nir_def * const undef = nir_undef(builder, 1, 32);

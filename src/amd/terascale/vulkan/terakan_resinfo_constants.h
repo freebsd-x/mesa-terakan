@@ -41,6 +41,12 @@
 extern "C" {
 #endif
 
+/* The layout of the constants of textures. */
+#define TERAKAN_RESINFO_CONSTANTS_TEXTURE_CUBE_ELEMENTS_MASK 0xFFFFu
+/* One bit for each component of the view. Gathering returns texels for these, not the constants. */
+#define TERAKAN_RESINFO_CONSTANTS_TEXTURE_ZERO_SHIFT 16
+#define TERAKAN_RESINFO_CONSTANTS_TEXTURE_ONE_SHIFT  20
+
 struct terakan_resinfo_constants_usage {
    /* Not 0 if the vertex shader reads the base instance (`gl_InstanceIndex` is the 0-based
     * instance index, which is what the hardware gives, plus it). It is then constant dword 0, and
@@ -64,7 +70,10 @@ struct terakan_resinfo_constants_usage {
     */
    uint32_t sampler_lod_biases;
 
-   /* Constant dword indices are counts of bits in `cube_elements_or_buffer_size_for_mutable_srvs`
+   /* For buffers, the constant is the size. For textures, it consists of the cube count and the
+    * components of the view that are constant (`TERAKAN_RESINFO_CONSTANTS_TEXTURE_*`).
+    *
+    * Constant dword indices are counts of bits in `cube_elements_or_buffer_size_for_mutable_srvs`
     * set prior to the bit for the given index of the SRV in the mutable SRV range.
     */
    BITSET_DECLARE(cube_elements_or_buffer_size_for_mutable_srvs,

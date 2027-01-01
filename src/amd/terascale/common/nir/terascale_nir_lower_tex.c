@@ -449,6 +449,9 @@ terascale_nir_lower_tex_instr(nir_builder * const builder, nir_tex_instr * const
           * starting from the texel containing the coordinates, rather than from the one that linear
           * filtering would start from, which is half a texel before them. In the 1...2 range within
           * the face, a cube map texel has the same size as in the 0...1 range.
+          *
+          * However, with point filtering, the hardware doesn't gather across the edges of cube map
+          * faces, so within half a texel of them, some texels are still wrong.
           */
          nir_def * const half_texel =
             nir_fmul_imm(builder,
