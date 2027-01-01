@@ -560,7 +560,8 @@ terakan_queue_submit(struct vk_queue * const queue_base, struct vk_queue_submit 
       completion_signal->sync =
          container_of(submit_signal_sync, struct terakan_sync_completion, vk);
       completion_signal->value = submit_signal_value;
-      list_add(&completion_signal->link, &completion_signals);
+      /* In their order: one batch may signal a timeline semaphore several times. */
+      list_addtail(&completion_signal->link, &completion_signals);
    }
    if (list_is_empty(&completion_signals)) {
       /* Nothing to signal. */
