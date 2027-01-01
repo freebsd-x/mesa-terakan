@@ -167,6 +167,7 @@ terakan_hw_config_draw_set_db_depth_stencil_buffer(
 
    if (old_depth_bound == new_depth_bound && old_stencil_bound == new_stencil_bound &&
        config->db_depth_stencil_buffer_.bo == bo &&
+       config->db_depth_stencil_buffer_.descriptor.view == descriptor->view &&
        config->db_depth_stencil_buffer_.descriptor.z_info == z_info &&
        config->db_depth_stencil_buffer_.descriptor.size == descriptor->size &&
        config->db_depth_stencil_buffer_.descriptor.slice == descriptor->slice &&
@@ -185,7 +186,7 @@ terakan_hw_config_draw_set_db_depth_stencil_buffer(
    config->db_depth_stencil_buffer_.descriptor.stencil_info =
       new_stencil_bound ? descriptor->stencil_info : S_028044_FORMAT(V_028044_STENCIL_INVALID);
    config->db_depth_stencil_buffer_.descriptor.stencil_base =
-      new_depth_bound ? descriptor->stencil_base : descriptor->z_base;
+      new_stencil_bound ? descriptor->stencil_base : descriptor->z_base;
    config->db_depth_stencil_buffer_.descriptor.size = descriptor->size;
    config->db_depth_stencil_buffer_.descriptor.slice = descriptor->slice;
    BITSET_SET(config->entries_modified_, TERAKAN_HW_CONFIG_DRAW_ENTRY_DB_DEPTH_STENCIL_BUFFER);
