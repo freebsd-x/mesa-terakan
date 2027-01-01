@@ -87,6 +87,7 @@ public:
    CallStack m_callstack;
    bool ps_alpha_to_one;
    bool ps_alpha_to_one_and_coverage;
+   bool ps_alpha_to_one_first_only;
    /* End initialized in constructor */
    
    std::set<int> vtx_fetch_results;
@@ -130,6 +131,7 @@ AssemblerVisitor::AssemblerVisitor(r600_shader& sh, const r600_shader_key& key,
     m_callstack(sh.bc),
     ps_alpha_to_one(key.ps.alpha_to_one),
     ps_alpha_to_one_and_coverage(key.ps.alpha_to_one_and_coverage),
+    ps_alpha_to_one_first_only(key.ps.alpha_to_one_first_only),
     m_legacy_math_rules(legacy_math_rules)
 {
    if (m_shader.processor_type == MESA_SHADER_FRAGMENT)
@@ -360,8 +362,14 @@ AssemblerVisitor::visit(const ExportInstr& exi)
       m_result &= emit_bytecode_export_alpha_to_coverage(m_bc, exi);
    }
 
+   /* What goes to the depth buffer (61) is no color: in the place of the alpha there is the one for
+    * the coverage.
+    */
+   const bool alpha_to_one = ps_alpha_to_one && exi.location() != 61 &&
+                             (!ps_alpha_to_one_first_only || exi.location() == 0);
+
    clear_states(sf_all);
-   m_result &= emit_bytecode_export(m_bc, exi, ps_alpha_to_one);
+   m_result &= emit_bytecode_export(m_bc, exi, alpha_to_one);
 }
 
 void
