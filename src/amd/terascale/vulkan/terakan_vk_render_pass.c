@@ -172,12 +172,11 @@ terakan_vk_CmdBeginRendering(VkCommandBuffer const commandBuffer,
                                                 &depth_stencil_attachment_descriptor, &depth_bound,
                                                 &stencil_bound);
       if (depth_bound || stencil_bound) {
+         /* The extent of a view is that of its mip level already. */
          uint32_t const depth_stencil_attachment_width =
-            u_minify(depth_stencil_attachment_view->vk.extent.width,
-                     depth_stencil_attachment_view->vk.base_mip_level);
+            depth_stencil_attachment_view->vk.extent.width;
          uint32_t const depth_stencil_attachment_height =
-            u_minify(depth_stencil_attachment_view->vk.extent.height,
-                     depth_stencil_attachment_view->vk.base_mip_level);
+            depth_stencil_attachment_view->vk.extent.height;
          render_area_upper_bound[0] =
             MIN2(render_area_upper_bound[0], depth_stencil_attachment_width);
          render_area_upper_bound[1] =
