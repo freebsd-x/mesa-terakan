@@ -1431,10 +1431,19 @@ terakan_hw_config_draw_emit_cb_color(struct terakan_gfx_command_writer * const c
       terakan_gfx_command_writer_physical_device(command_writer)
          ->submission_info_gfx.base.relocation_type == TERAKAN_QUEUE_RELOCATION_TYPE_DRM_NOP;
 
+   bool const context_tracking_shared =
+      terakan_gfx_command_writer_physical_device(command_writer)
+         ->submission_info_gfx.graphics_compute_context_tracking_shared;
+
    assert(!(config->cb_color_.modified_bits & ~BITFIELD_MASK(TERAKAN_COLOR_HW_RTV_AND_UAV_COUNT)));
    while (config->cb_color_.modified_bits) {
       unsigned const color_index = (unsigned)(ffs(config->cb_color_.modified_bits) - 1);
       config->cb_color_.modified_bits &= ~(uint16_t)BITFIELD_BIT(color_index);
+
+      if (context_tracking_shared) {
+         terakan_hw_config_compute_set_cb_color_modified_if_bound(
+            &command_writer->hw_config_compute, color_index);
+      }
 
       bool const has_meta = color_index < TERAKAN_COLOR_HW_RTV_COUNT;
       uint32_t const register_offset_dwords =

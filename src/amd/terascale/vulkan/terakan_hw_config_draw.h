@@ -1250,6 +1250,20 @@ void terakan_hw_config_draw_set_cb_color(struct terakan_hw_config_draw * config,
                                          struct terakan_color_descriptor const * color,
                                          struct terakan_color_meta_descriptor const * meta);
 
+/* Requests re-emission of the color target, if one is bound, after its registers have been set for
+ * compute, for the `graphics_compute_context_tracking_shared` kernel driver validation workaround.
+ */
+static inline void
+terakan_hw_config_draw_set_cb_color_modified_if_bound(struct terakan_hw_config_draw * const config,
+                                                      unsigned const color_index)
+{
+   assert(color_index < TERAKAN_COLOR_HW_RTV_AND_UAV_COUNT);
+   if (config->cb_color_.bo[color_index] != NULL) {
+      config->cb_color_.modified_bits |= BITFIELD_BIT(color_index);
+      BITSET_SET(config->entries_modified_, TERAKAN_HW_CONFIG_DRAW_ENTRY_CB_COLOR);
+   }
+}
+
 struct terakan_gfx_command_writer;
 
 /* Emits packets setting registers that never change within the command buffer. */

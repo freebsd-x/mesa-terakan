@@ -111,6 +111,18 @@ void terakan_hw_config_compute_set_cb_color(struct terakan_hw_config_compute * c
                                             unsigned color_index, struct terakan_bo const * bo,
                                             struct terakan_color_descriptor const * color);
 
+/* Requests re-emission of the UAV, if one is bound, after its registers have been set for graphics,
+ * for the `graphics_compute_context_tracking_shared` kernel driver validation workaround.
+ */
+static inline void
+terakan_hw_config_compute_set_cb_color_modified_if_bound(
+   struct terakan_hw_config_compute * const config, unsigned const color_index)
+{
+   if (config->cb_color_.uav[color_index].bo != NULL) {
+      config->modified_.cb_color |= (uint16_t)BITFIELD_BIT(color_index);
+   }
+}
+
 struct terakan_gfx_command_writer;
 
 /* Updates modification tracking to be consistent with the result of a `CLEAR_STATE` packet for
