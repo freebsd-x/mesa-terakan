@@ -183,6 +183,13 @@ terakan_shader_impl_compile(terakan_shader_impl * const shader, terakan_device *
    case MESA_SHADER_FRAGMENT: {
       uint32_t db_shader_control =
          S_02880C_KILL_ENABLE(shader->shader.uses_kill) |
+         /* Section "Multisample Coverage" of the Vulkan 1.4.351 specification says about the output
+          * with the location and the index 0:
+          *
+          *     "If that shader output has an integer or unsigned integer type, then these operations
+          *     are skipped."
+          */
+         S_02880C_ALPHA_TO_MASK_DISABLE(!shader->fs.alpha_to_coverage_possible) |
          S_02880C_CONSERVATIVE_Z_EXPORT(nir->info.fs.depth_layout == FRAG_DEPTH_LAYOUT_GREATER
                                            ? V_02880C_EXPORT_GREATER_THAN_Z
                                            : (nir->info.fs.depth_layout == FRAG_DEPTH_LAYOUT_LESS

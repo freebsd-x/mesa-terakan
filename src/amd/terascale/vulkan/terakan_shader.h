@@ -455,6 +455,9 @@ struct terakan_shader_impl {
 
       /* The shader itself needs an invocation for each sample, whatever `minSampleShading` is. */
       bool full_sample_shading;
+
+      /* Location 0, index 0 is written, and isn't an integer. */
+      bool alpha_to_coverage_possible;
    } fs;
 
    struct r600_shader shader;
@@ -507,6 +510,7 @@ struct terakan_nir_lower_and_optimize_post_link_result {
 
    bool sample_shading;
    bool full_sample_shading;
+   bool alpha_to_coverage_possible;
 };
 
 struct terakan_nir_lower_and_optimize_post_link_result terakan_nir_lower_and_optimize_post_link(

@@ -1485,16 +1485,10 @@ static void
 terakan_app_config_draw_apply_db_alpha_to_mask(
    struct terakan_gfx_command_writer * const command_writer)
 {
-   /* TODO(Triang3l): Disable alpha to mask if the fragment shader output is missing or integer, and
-    * also make sure the `2C_32BPC_GR` export format is not used with alpha to coverage for RTV 0
-    * and the dual-source blending target 1 on R9xx.
+   /* TODO(Triang3l): Make sure the `2C_32BPC_GR` export format is not used with alpha to coverage
+    * for RTV 0 and the dual-source blending target 1 on R9xx.
     *
-    * Section "Multisample Coverage" of the Vulkan 1.4.351 specification says:
-    *
-    *     "All alpha values in this section refer only to the alpha component of the fragment shader
-    *     output that has a Location and Index decoration of zero (see the Fragment Output Interface
-    *     section). If that shader output has an integer or unsigned integer type, then these
-    *     operations are skipped."
+    * (For a fragment shader output that is missing or integer, it's disabled in DB_SHADER_CONTROL.)
     */
 
    uint32_t const db_alpha_to_mask = command_writer->app_config_draw.db_alpha_to_mask_;

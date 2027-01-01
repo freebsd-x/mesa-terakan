@@ -183,6 +183,21 @@ terakan_shader_lower_sample_locations_instr(nir_builder * const builder,
    return true;
 }
 
+static bool
+terakan_shader_gather_alpha_to_coverage_instr(UNUSED nir_builder * const builder,
+                                              nir_intrinsic_instr * const intrinsic,
+                                              void * const callback_data)
+{
+   if (intrinsic->intrinsic == nir_intrinsic_store_output) {
+      nir_io_semantics const semantics = nir_intrinsic_io_semantics(intrinsic);
+      if (semantics.location == FRAG_RESULT_DATA0 && semantics.dual_source_blend_index == 0 &&
+          nir_alu_type_get_base_type(nir_intrinsic_src_type(intrinsic)) == nir_type_float) {
+         *(bool *)callback_data = true;
+      }
+   }
+   return false;
+}
+
 /* New version. */
 
 nir_shader *
@@ -548,6 +563,9 @@ terakan_nir_lower_and_optimize_post_link(
    struct terakan_nir_lower_and_optimize_post_link_result result = {};
 
    if (nir->info.stage == MESA_SHADER_FRAGMENT) {
+      nir_shader_intrinsics_pass(nir, terakan_shader_gather_alpha_to_coverage_instr,
+                                 nir_metadata_all, &result.alpha_to_coverage_possible);
+
       result.full_sample_shading = nir->info.fs.uses_sample_shading;
       result.sample_shading = result.full_sample_shading || options->sample_shading;
       if (result.sample_shading) {
@@ -756,6 +774,7 @@ terakan_shader_impl_apply_lower_and_optimize_post_link_result(
 
    if (stage == MESA_SHADER_FRAGMENT) {
       shader->fs.full_sample_shading = result->full_sample_shading;
+      shader->fs.alpha_to_coverage_possible = result->alpha_to_coverage_possible;
       /* Only the samples of the invocation are in `gl_SampleMaskIn`. */
       shader_key->ps.apply_sample_id_mask = result->sample_shading;
       shader->fs.rtv_mapping = result->rtv_mapping;
