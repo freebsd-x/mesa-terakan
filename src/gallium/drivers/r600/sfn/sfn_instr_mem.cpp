@@ -735,7 +735,7 @@ RatInstr::emit_uav_instr(nir_intrinsic_instr *intrin, Shader& shader)
       uav_base += uav_offset_const->u32;
       immed_base += uav_offset_const->u32;
    } else {
-      uav_offset = vf.src(intrin->src[0], 0)->as_register();
+      uav_offset = shader.emit_load_to_register(vf.src(intrin->src[0], 0));
    }
 
    /* Raw stores marked as coherent bypass the CB cache, so that uncached fetches see them. */

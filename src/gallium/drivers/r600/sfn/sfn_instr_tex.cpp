@@ -728,11 +728,11 @@ TexInstr::emit_tex_sample(nir_tex_instr *tex, Shader& shader)
                    hw_coord,
                    tex->texture_index + shader.binding_layout().texture_resource_offset,
                    texture_offset_index >= 0
-                      ? vf.src(tex->src[texture_offset_index].src, 0)->as_register()
+                      ? shader.emit_load_to_register(vf.src(tex->src[texture_offset_index].src, 0))
                       : nullptr,
                    tex->sampler_index,
                    sampler_offset_index >= 0
-                      ? vf.src(tex->src[sampler_offset_index].src, 0)->as_register()
+                      ? shader.emit_load_to_register(vf.src(tex->src[sampler_offset_index].src, 0))
                       : nullptr);
 
    if (tex->op == nir_texop_tg4) {
@@ -864,7 +864,7 @@ TexInstr::emit_tex_txf(nir_tex_instr *tex, Shader& shader)
                    hw_coord,
                    tex->texture_index + shader.binding_layout().texture_resource_offset,
                    texture_offset_index >= 0
-                      ? vf.src(tex->src[texture_offset_index].src, 0)->as_register()
+                      ? shader.emit_load_to_register(vf.src(tex->src[texture_offset_index].src, 0))
                       : nullptr);
 
    const int offset_index = nir_tex_instr_src_index(tex, nir_tex_src_offset);

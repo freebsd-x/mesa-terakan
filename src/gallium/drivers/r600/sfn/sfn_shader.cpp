@@ -1804,7 +1804,7 @@ Shader::emit_load_buffer_resource(nir_intrinsic_instr *instr)
    if (resource_offset_const != nullptr) {
       resource_base += resource_offset_const->u32;
    } else {
-      resource_offset = vf.src(instr->src[0], 0)->as_register();
+      resource_offset = emit_load_to_register(vf.src(instr->src[0], 0));
    }
 
    auto fetch = new FetchInstr(vc_fetch,
@@ -1889,7 +1889,7 @@ Shader::emit_buffer_resource_info(nir_intrinsic_instr *instr)
    if (resource_offset_const != nullptr) {
       resource_base += resource_offset_const->u32;
    } else {
-      resource_offset = vf.src(instr->src[0], 0)->as_register();
+      resource_offset = emit_load_to_register(vf.src(instr->src[0], 0));
    }
 
    auto query = new QueryBufferSizeInstr(dest, {0, 7, 7, 7}, resource_base);
@@ -1925,7 +1925,7 @@ Shader::emit_load_texture_resource(nir_intrinsic_instr *instr)
    if (resource_offset_const != nullptr) {
       resource_base += resource_offset_const->u32;
    } else {
-      resource_offset = vf.src(instr->src[0], 0)->as_register();
+      resource_offset = emit_load_to_register(vf.src(instr->src[0], 0));
    }
 
    auto tex = new TexInstr(TexInstr::ld,
@@ -1957,7 +1957,7 @@ Shader::emit_texture_resource_info(nir_intrinsic_instr *instr)
    if (resource_offset_const != nullptr) {
       resource_base += resource_offset_const->u32;
    } else {
-      resource_offset = vf.src(instr->src[0], 0)->as_register();
+      resource_offset = emit_load_to_register(vf.src(instr->src[0], 0));
    }
 
    /* According to testing on Barts, Turks and Devastator, the LOD is read from W, but
@@ -1992,7 +1992,7 @@ Shader::emit_texture_resource_info_ms(nir_intrinsic_instr *instr)
    if (resource_offset_const != nullptr) {
       resource_base += resource_offset_const->u32;
    } else {
-      resource_offset = vf.src(instr->src[0], 0)->as_register();
+      resource_offset = emit_load_to_register(vf.src(instr->src[0], 0));
    }
 
    auto tex = new TexInstr(TexInstr::get_nsamples,
