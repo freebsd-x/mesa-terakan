@@ -2,7 +2,8 @@
  * that can be drawn to as a depth buffer and for ones that can't, with two sizes (mip levels) and three
  * layers. All is cleared; then one level of one layer again, to other values; then the depth alone and
  * the stencil alone of other parts. Those that can be drawn to are then cleared by a render pass for each
- * layer of the first level, one after the other, as shadow maps are. Every byte is copied to a buffer and looked at.
+ * layer of the first level, one after the other, as shadow maps are, and of the second, where it is only
+ * the left part, so that the rest must stay. Every byte is copied to a buffer and looked at.
  *   cc -o clears clears.c -I/usr/local/include -L/usr/local/lib -lvulkan -lm
  */
 #include <math.h>
@@ -13,7 +14,7 @@
 #include <vulkan/vulkan.h>
 
 #define MUST(call) do { VkResult r_ = (call); if (r_ != VK_SUCCESS) { printf("FAIL  %s = %d\n", #call, r_); return 2; } } while (0)
-enum { W = 20, H = 12, LEVELS = 2, LAYERS = 3, PART = 2048, SIZE = PART * LEVELS * LAYERS * 2 };
+enum { W = 20, H = 12, LEVELS = 2, LAYERS = 3, LEFT = 3, PART = 2048, SIZE = PART * LEVELS * LAYERS * 2 };
 #define D VK_IMAGE_ASPECT_DEPTH_BIT
 #define S VK_IMAGE_ASPECT_STENCIL_BIT
 
@@ -119,8 +120,9 @@ int main(void)
          vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &b);
       }
       VkRenderPass pass = VK_NULL_HANDLE;
-      VkImageView views[LAYERS] = {VK_NULL_HANDLE};
-      VkFramebuffer framebuffers[LAYERS] = {VK_NULL_HANDLE};
+      VkImageView views[LEVELS * LAYERS] = {VK_NULL_HANDLE};
+      VkFramebuffer framebuffers[LEVELS * LAYERS] = {VK_NULL_HANDLE};
+      VkClearDepthStencilValue left[LAYERS];   /* of the second level */
       if (drawable) {
          VkAttachmentDescription const a = {.format = formats[f].format, .samples = VK_SAMPLE_COUNT_1_BIT, .loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, .storeOp = VK_ATTACHMENT_STORE_OP_STORE, .stencilLoadOp = VK_ATTACHMENT_LOAD_OP_CLEAR, .stencilStoreOp = VK_ATTACHMENT_STORE_OP_STORE, .initialLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, .finalLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL};
          VkAttachmentReference const ref = {0, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
@@ -130,14 +132,15 @@ int main(void)
          VkSubpassDependency const around[2] = {{VK_SUBPASS_EXTERNAL, 0, VK_PIPELINE_STAGE_TRANSFER_BIT, tests, VK_ACCESS_TRANSFER_WRITE_BIT, use, 0}, {0, VK_SUBPASS_EXTERNAL, tests, VK_PIPELINE_STAGE_TRANSFER_BIT, use, VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT, 0}};
          VkRenderPassCreateInfo const rpci = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO, .attachmentCount = 1, .pAttachments = &a, .subpassCount = 1, .pSubpasses = &sub, .dependencyCount = 2, .pDependencies = around};
          MUST(vkCreateRenderPass(device, &rpci, NULL, &pass));
-         for (uint32_t layer = 0; layer < LAYERS; ++layer) {
-            VkImageViewCreateInfo const vci = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = image, .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = formats[f].format, .subresourceRange = {aspects, 0, 1, layer, 1}};
-            MUST(vkCreateImageView(device, &vci, NULL, &views[layer]));
-            VkFramebufferCreateInfo const fci = {.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .renderPass = pass, .attachmentCount = 1, .pAttachments = &views[layer], .width = W, .height = H, .layers = 1};
-            MUST(vkCreateFramebuffer(device, &fci, NULL, &framebuffers[layer]));
-            VkClearValue const value = {.depthStencil = {0.125f * (float)(layer + 1), 31 + layer}};
-            want[0][layer] = value.depthStencil;
-            VkRenderPassBeginInfo const rbi = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .renderPass = pass, .framebuffer = framebuffers[layer], .renderArea = {{0, 0}, {W, H}}, .clearValueCount = 1, .pClearValues = &value};
+         for (uint32_t k = 0; k < LEVELS * LAYERS; ++k) {
+            uint32_t const level = k / LAYERS, layer = k % LAYERS, w = W >> level, h = H >> level;
+            VkImageViewCreateInfo const vci = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = image, .viewType = VK_IMAGE_VIEW_TYPE_2D, .format = formats[f].format, .subresourceRange = {aspects, level, 1, layer, 1}};
+            MUST(vkCreateImageView(device, &vci, NULL, &views[k]));
+            VkFramebufferCreateInfo const fci = {.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, .renderPass = pass, .attachmentCount = 1, .pAttachments = &views[k], .width = w, .height = h, .layers = 1};
+            MUST(vkCreateFramebuffer(device, &fci, NULL, &framebuffers[k]));
+            VkClearValue const value = {.depthStencil = {0.125f * (float)(k + 1), 31 + k}};
+            if (level == 0) want[0][layer] = value.depthStencil; else left[layer] = value.depthStencil;
+            VkRenderPassBeginInfo const rbi = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, .renderPass = pass, .framebuffer = framebuffers[k], .renderArea = {{0, 0}, {level == 0 ? w : LEFT, h}}, .clearValueCount = 1, .pClearValues = &value};
             vkCmdBeginRenderPass(cb, &rbi, VK_SUBPASS_CONTENTS_INLINE);
             vkCmdEndRenderPass(cb);
          }
@@ -162,25 +165,26 @@ int main(void)
          for (int level = 0; level < LEVELS; ++level) for (int layer = 0; layer < LAYERS; ++layer) {
             uint8_t const * const from = bytes + place(level, layer, stencil);
             int bad = 0;
-            double first = 0, wanted = stencil ? want[level][layer].stencil : want[level][layer].depth;
+            double first = 0, first_wanted = 0;
             for (int i = 0; i < (W >> level) * (H >> level); ++i) {
-               double got;
+               VkClearDepthStencilValue const here = drawable && level == 1 && i % (W >> level) < LEFT ? left[layer] : want[level][layer];
+               double got, wanted = stencil ? here.stencil : here.depth;
                if (stencil) got = from[i];
                else if (formats[f].bits == 16) { uint16_t v; memcpy(&v, from + 2 * i, 2); got = v / 65535.0; }
                else if (formats[f].bits == 24) { uint32_t v; memcpy(&v, from + 4 * i, 4); got = (v & 0xffffff) / 16777215.0; }
                else { float v; memcpy(&v, from + 4 * i, 4); got = v; }
-               if (!(fabs(got - wanted) <= (stencil ? 0 : formats[f].bits == 16 ? 1.0 / 65535 : 1e-6)) && bad++ == 0) first = got;
+               if (!(fabs(got - wanted) <= (stencil ? 0 : formats[f].bits == 16 ? 1.0 / 65535 : 1e-6)) && bad++ == 0) { first = got; first_wanted = wanted; }
             }
-            if (bad) printf("FAIL  %s, %s: %s, level %d, layer %d: %d wrong, the first %g (wanted %g)\n", formats[f].name, drawable ? "a depth buffer" : "only copied", stencil ? "stencil" : "depth", level, layer, bad, first, wanted);
+            if (bad) printf("FAIL  %s, %s: %s, level %d, layer %d: %d wrong, the first %g (wanted %g)\n", formats[f].name, drawable ? "a depth buffer" : "only copied", stencil ? "stencil" : "depth", level, layer, bad, first, first_wanted);
             wrong += bad != 0;
          }
       if (!wrong) printf("ok    %s, %s\n", formats[f].name, drawable ? "a depth buffer" : "only copied");
       failures += wrong;
       ++tried;
       vkFreeCommandBuffers(device, commands, 1, &cb);
-      for (uint32_t layer = 0; layer < LAYERS; ++layer) {
-         vkDestroyFramebuffer(device, framebuffers[layer], NULL);
-         vkDestroyImageView(device, views[layer], NULL);
+      for (uint32_t k = 0; k < LEVELS * LAYERS; ++k) {
+         vkDestroyFramebuffer(device, framebuffers[k], NULL);
+         vkDestroyImageView(device, views[k], NULL);
       }
       vkDestroyRenderPass(device, pass, NULL);
       vkDestroyImage(device, image, NULL);
