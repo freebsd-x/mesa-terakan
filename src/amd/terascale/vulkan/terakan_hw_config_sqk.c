@@ -1038,6 +1038,45 @@ terakan_hw_config_sqk_emit_bound_srv(struct terakan_gfx_command_writer * const c
    return packet_descriptor;
 }
 
+/* To be called before the modified flags of the SRVs in the usage are reset. */
+static void
+terakan_hw_config_sqk_emit_modified_gather_views(
+   struct terakan_gfx_command_writer * const command_writer,
+   struct terakan_hw_config_sqk_stage * const stage,
+   struct terakan_hw_config_sqk_srv const * const srvs, unsigned const srv_hw_offset,
+   uint32_t const shader_type_flag)
+{
+   struct terakan_shader_sqk_usage const * const usage = stage->usage;
+   bool const usage_changed = stage->srvs_emitted_usage != usage;
+   stage->srvs_emitted_usage = usage;
+
+   for (unsigned view_index = 0; view_index < usage->gather_view_count; ++view_index) {
+      struct terakan_shader_gather_view const * const view = &usage->gather_views[view_index];
+      if (!usage_changed && !BITSET_TEST(stage->modified.srvs, view->texture_srv_index)) {
+         continue;
+      }
+
+      /* What is bound at this index will have to be emitted again for the shaders using it. */
+      BITSET_SET(stage->modified.srvs, view->srv_index);
+
+      unsigned const srv_hw_index = srv_hw_offset + view->srv_index;
+      if (!BITSET_TEST(stage->srvs_bound, view->texture_srv_index)) {
+         terakan_hw_config_sqk_emit_unbound_srv(command_writer, srv_hw_index);
+         continue;
+      }
+      struct terakan_hw_config_sqk_srv srv = srvs[view->texture_srv_index];
+      if (G_03001C_TYPE(srv.descriptor.srv[7]) == V_03001C_SQ_TEX_VTX_VALID_TEXTURE) {
+         /* For the constants 0 and 1, the shader doesn't use what is gathered. */
+         uint32_t const dst_sel = (srv.descriptor.srv[4] >> (16 + 3 * view->component)) & 0x7;
+         srv.descriptor.srv[4] &= C_030010_DST_SEL_X & C_030010_DST_SEL_Y & C_030010_DST_SEL_Z &
+                                  C_030010_DST_SEL_W;
+         srv.descriptor.srv[4] |= S_030010_DST_SEL_X(dst_sel) | S_030010_DST_SEL_Y(dst_sel) |
+                                  S_030010_DST_SEL_Z(dst_sel) | S_030010_DST_SEL_W(dst_sel);
+      }
+      terakan_hw_config_sqk_emit_bound_srv(command_writer, srv_hw_index, &srv, shader_type_flag);
+   }
+}
+
 static void
 terakan_hw_config_sqk_emit_modified_srvs_vertex_input(
    struct terakan_gfx_command_writer * const command_writer)
@@ -1075,6 +1114,8 @@ terakan_hw_config_sqk_emit_modified_srvs_vertex(
       terakan_hw_config_sqk_emit_bound_srv(command_writer, srv_hw_index, &srvs[srv_index], 0);
    }
 
+   terakan_hw_config_sqk_emit_modified_gather_views(command_writer, stage, srvs, srv_hw_offset, 0);
+
    __bitset_andnot(stage->modified.srvs, stage->modified.srvs, stage->usage->srvs,
                    ARRAY_SIZE(srvs_to_emit));
 }
@@ -1106,6 +1147,9 @@ terakan_hw_config_sqk_emit_modified_srvs_fragment(
       }
    }
 
+   terakan_hw_config_sqk_emit_modified_gather_views(command_writer, stage, config->srvs_fs_,
+                                                    TERAKAN_SRV_HW_OFFSET_PS, 0);
+
    BITSET_ANDNOT(stage->modified.srvs, stage->modified.srvs, stage->usage->srvs);
 }
 
@@ -1135,6 +1179,10 @@ terakan_hw_config_sqk_emit_modified_srvs_compute(
          packet_descriptor[3] |= S_03000C_UNCACHED(true);
       }
    }
+
+   terakan_hw_config_sqk_emit_modified_gather_views(command_writer, stage, config->srvs_cs_,
+                                                    TERAKAN_SRV_HW_OFFSET_CS,
+                                                    TERAKAN_PACKET3_COMPUTE);
 
    BITSET_ANDNOT(stage->modified.srvs, stage->modified.srvs, stage->usage->srvs);
 }
@@ -1309,6 +1357,7 @@ terakan_hw_config_sqk_reset(struct terakan_hw_config_sqk * const config,
       struct terakan_hw_config_sqk_stage * const stage = &config->stages_[stage_index];
 
       stage->usage = NULL;
+      stage->srvs_emitted_usage = NULL;
 
       /* The current hardware register contents are unknown. */
       terakan_hw_config_sqk_stage_emission_flags_set_all(&stage->modified);

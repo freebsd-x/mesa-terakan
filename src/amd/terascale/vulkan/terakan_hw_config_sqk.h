@@ -184,6 +184,9 @@ struct terakan_hw_config_sqk_stage {
    uint32_t samplers_emitted_border_formats[TERAKAN_SAMPLER_HW_COUNT_PER_STAGE];
 
    BITSET_DECLARE(srvs_bound, TERAKAN_SRV_HW_COUNT_PIXEL_COMPUTE);
+
+   /* The usage that the SRVs were last emitted for, only to be compared. */
+   struct terakan_shader_sqk_usage const * srvs_emitted_usage;
 };
 
 struct terakan_hw_config_sqk {

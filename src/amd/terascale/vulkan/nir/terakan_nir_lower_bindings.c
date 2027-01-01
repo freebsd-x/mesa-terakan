@@ -947,7 +947,33 @@ struct terakan_nir_lower_bindings_state {
 
    struct terakan_shader_sqk_usage * sqk_usage_accum;
    uint32_t * driver_push_constants_used_accum;
+
+   /* Textures that something is gathered from. */
+   struct terakan_nir_gathered_texture {
+      uint8_t srv_index;
+      uint8_t array_size;
+      uint8_t component;
+      bool is_indexed;
+      /* 0 before it's assigned. */
+      uint8_t gather_view_srv_index;
+   } gathered_textures[TERAKAN_SHADER_MAX_GATHER_VIEWS];
+   unsigned gathered_texture_count;
 };
+
+static struct terakan_nir_gathered_texture *
+terakan_nir_find_gathered_texture(struct terakan_nir_lower_bindings_state * const state,
+                                  nir_tex_instr const * const tex)
+{
+   bool const is_indexed = nir_tex_instr_src_index(tex, nir_tex_src_texture_offset) >= 0;
+   for (unsigned index = 0; index < state->gathered_texture_count; ++index) {
+      struct terakan_nir_gathered_texture * const gathered = &state->gathered_textures[index];
+      if (gathered->srv_index == tex->texture_index && gathered->component == tex->component &&
+          gathered->is_indexed == is_indexed) {
+         return gathered;
+      }
+   }
+   return NULL;
+}
 
 static nir_def *
 terakan_nir_load_resinfo_constants_cube_elements_or_buffer_size(
@@ -1473,6 +1499,17 @@ terakan_nir_lower_bindings_instr_tex(nir_builder * const builder, nir_tex_instr 
                      terakan_nir_lower_bindings_tg4_constant_component(
                         builder, tex, hw_mutable_srv_binding.base,
                         hw_mutable_srv_binding.array_index_opt.def, state);
+
+                     if (terakan_nir_find_gathered_texture(state, tex) == NULL &&
+                         state->gathered_texture_count < ARRAY_SIZE(state->gathered_textures)) {
+                        state->gathered_textures[state->gathered_texture_count++] =
+                           (struct terakan_nir_gathered_texture){
+                              .srv_index = first_srv_index,
+                              .array_size = hw_srv_array_size,
+                              .component = tex->component,
+                              .is_indexed = hw_mutable_srv_binding.array_index_opt.def != NULL,
+                           };
+                     }
                   }
                }
             }
@@ -2333,6 +2370,72 @@ terakan_nir_lower_bindings_instr(nir_builder * const builder, nir_instr * const 
    return false;
 }
 
+static bool
+terakan_nir_lower_gather_views_instr(UNUSED nir_builder * const builder, nir_tex_instr * const tex,
+                                     void * const state_ptr)
+{
+   struct terakan_nir_lower_bindings_state * const state = state_ptr;
+
+   if (tex->op != nir_texop_tg4 || tex->is_shadow) {
+      return false;
+   }
+
+   struct terakan_nir_gathered_texture const * const gathered =
+      terakan_nir_find_gathered_texture(state, tex);
+   if (gathered == NULL || gathered->gather_view_srv_index == 0) {
+      return false;
+   }
+
+   tex->texture_index = gathered->gather_view_srv_index;
+   tex->component = 0;
+   return true;
+}
+
+/* When gathering, the hardware can't use most of swizzles (tested on Whistler with all of them). From
+ * a texture with 4 components, it returns them in one of 4 orders, chosen by DST_SEL_X alone: XYZW,
+ * YZWX, ZYXW or WZYX. With 2 components, it's also different from sampling.
+ *
+ * But if all components of the view are the same one of the texture, the first is that one. So each
+ * component that the shader gathers has an SRV for that, at an index that the shader doesn't use.
+ */
+static bool
+terakan_nir_lower_gather_views(nir_shader * const nir,
+                               struct terakan_nir_lower_bindings_state * const state)
+{
+   if (state->gathered_texture_count == 0) {
+      return false;
+   }
+
+   struct terakan_shader_sqk_usage * const usage = state->sqk_usage_accum;
+   unsigned const first_index = TERAKAN_SRV_RANGE_MUTABLE_BASE;
+   unsigned next_index = first_index + terakan_srv_range_mutable_max_count(nir->info.stage);
+   for (unsigned texture = 0; texture < state->gathered_texture_count; ++texture) {
+      struct terakan_nir_gathered_texture * const gathered = &state->gathered_textures[texture];
+      if (usage->gather_view_count + gathered->array_size > ARRAY_SIZE(usage->gather_views)) {
+         continue;
+      }
+      /* From the last, where applications are the least likely to have something. */
+      unsigned free_count = 0;
+      while (free_count < gathered->array_size && next_index > first_index) {
+         --next_index;
+         free_count = BITSET_TEST(usage->srvs, next_index) ? 0 : free_count + 1;
+      }
+      if (free_count < gathered->array_size) {
+         break;
+      }
+      gathered->gather_view_srv_index = (uint8_t)next_index;
+      for (unsigned index = 0; index < gathered->array_size; ++index) {
+         usage->gather_views[usage->gather_view_count++] = (struct terakan_shader_gather_view){
+            .srv_index = (uint8_t)(next_index + index),
+            .texture_srv_index = (uint8_t)(gathered->srv_index + index),
+            .component = gathered->component,
+         };
+      }
+   }
+
+   return nir_shader_tex_pass(nir, terakan_nir_lower_gather_views_instr, nir_metadata_all, state);
+}
+
 bool
 terakan_nir_lower_bindings(
    nir_shader * const nir,
@@ -2363,8 +2466,10 @@ terakan_nir_lower_bindings(
       state.uav_usage = *uav_usage_opt;
    }
 
-   bool const progress = nir_shader_instructions_pass(nir, terakan_nir_lower_bindings_instr,
-                                                      nir_metadata_none, &state);
+   bool progress = nir_shader_instructions_pass(nir, terakan_nir_lower_bindings_instr,
+                                                nir_metadata_none, &state);
+
+   progress |= terakan_nir_lower_gather_views(nir, &state);
 
    return progress;
 }

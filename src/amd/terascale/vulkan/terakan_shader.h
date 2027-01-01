@@ -324,7 +324,20 @@ struct terakan_shader_static {
    } stage;
 };
 
+/* An SRV for gathering one component of a texture (see `terakan_nir_lower_gather_views`). */
+struct terakan_shader_gather_view {
+   uint8_t srv_index;
+   uint8_t texture_srv_index;
+   uint8_t component;
+};
+
+#define TERAKAN_SHADER_MAX_GATHER_VIEWS 32
+
 struct terakan_shader_sqk_usage {
+   /* The SRVs of these are not included in `srvs`, unlike those of the textures. */
+   struct terakan_shader_gather_view gather_views[TERAKAN_SHADER_MAX_GATHER_VIEWS];
+   uint8_t gather_view_count;
+
    uint16_t kcache;
 
    uint32_t samplers;
