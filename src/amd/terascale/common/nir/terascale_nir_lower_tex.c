@@ -66,6 +66,122 @@ terascale_nir_lower_txb_to_txd(nir_shader * const shader)
                               nir_metadata_control_flow, NULL);
 }
 
+/* There is no operand for the minimum LOD in the hardware. But the LOD is the binary logarithm of the
+ * longer of the two derivatives in texels, plus the bias of the sampler, and with anisotropic
+ * filtering, it's as low as that of the minor axis of the ellipse that they give (tested on Whistler;
+ * Vulkan lets it be the shorter derivative instead). So with neither the longer derivative nor the
+ * minor axis shorter than what gives the minimum LOD, after that bias, the LOD isn't below it. Where
+ * it wasn't, nothing changes.
+ *
+ * Cube map coordinates and derivatives must already be those within the face.
+ */
+static void
+terascale_nir_lower_txd_min_lod(nir_builder * const builder, nir_tex_instr * const tex)
+{
+   assert(tex->op == nir_texop_txd);
+
+   nir_def * const min_lod = nir_steal_tex_src(tex, nir_tex_src_min_lod);
+   /* This moves the cursor to before the instruction. */
+   nir_def * size = nir_i2f32(builder, nir_get_texture_size(builder, tex));
+   nir_def * const sampler_bias =
+      nir_build_texture_query(builder, tex, nir_texop_lod_bias, 1, nir_type_float32, false, false);
+
+   /* No image has more levels than 15. */
+   nir_def * const min_length = nir_fexp2(
+      builder, nir_fsub(builder, nir_fmin(builder, min_lod, nir_imm_float(builder, 15.0f)),
+                        sampler_bias));
+   nir_def * const min_length_squared = nir_fmul(builder, min_length, min_length);
+   nir_def * const zero = nir_imm_float(builder, 0.0f);
+
+   int const src_indices[2] = {
+      nir_tex_instr_src_index(tex, nir_tex_src_ddx),
+      nir_tex_instr_src_index(tex, nir_tex_src_ddy),
+   };
+   assert(src_indices[0] >= 0 && src_indices[1] >= 0);
+   unsigned const derivative_components = tex->src[src_indices[0]].src.ssa->num_components;
+   /* The third one of cube map derivatives is 0. */
+   unsigned const component_count =
+      tex->sampler_dim == GLSL_SAMPLER_DIM_CUBE ? 2u : derivative_components;
+   size = nir_trim_vector(builder, size, component_count);
+
+   nir_def * derivatives[2];
+   nir_def * texels[2];
+   nir_def * lengths_squared[2];
+   for (unsigned screen_axis = 0; screen_axis < 2; ++screen_axis) {
+      derivatives[screen_axis] = nir_trim_vector(
+         builder, tex->src[src_indices[screen_axis]].src.ssa, component_count);
+      texels[screen_axis] = nir_fmul(builder, derivatives[screen_axis], size);
+      lengths_squared[screen_axis] =
+         nir_fdot(builder, texels[screen_axis], texels[screen_axis]);
+   }
+
+   nir_def * results[2];
+   if (component_count == 2) {
+      nir_def * const y_is_longer = nir_flt(builder, lengths_squared[0], lengths_squared[1]);
+      nir_def * const longer = nir_bcsel(builder, y_is_longer, texels[1], texels[0]);
+      nir_def * const longer_squared =
+         nir_bcsel(builder, y_is_longer, lengths_squared[1], lengths_squared[0]);
+
+      /* One that is too short may be 0, without a direction. */
+      nir_def * const is_longer_short = nir_flt(builder, longer_squared, min_length_squared);
+      nir_def * const new_longer =
+         nir_bcsel(builder, is_longer_short, nir_vec2(builder, min_length, zero), longer);
+      nir_def * const new_longer_squared = nir_fmax(builder, longer_squared, min_length_squared);
+
+      /* The product of the axes is the area of the parallelogram, and the sum of their squares is
+       * that of the lengths of the derivatives. So the squares are the roots of
+       *    x * x - sum * x + area * area
+       * and the lesser one is below the squared minimum if that is between them, where this is
+       * negative, or above their mean.
+       */
+      nir_def * const area =
+         nir_fsub(builder,
+                  nir_fmul(builder, nir_channel(builder, texels[0], 0),
+                           nir_channel(builder, texels[1], 1)),
+                  nir_fmul(builder, nir_channel(builder, texels[0], 1),
+                           nir_channel(builder, texels[1], 0)));
+      nir_def * const sum = nir_fadd(builder, lengths_squared[0], lengths_squared[1]);
+      nir_def * const is_minor_short = nir_ior(
+         builder,
+         nir_flt(builder, sum, nir_fadd(builder, min_length_squared, min_length_squared)),
+         nir_flt(builder, nir_fmul(builder, area, area),
+                 nir_fmul(builder, min_length_squared,
+                          nir_fsub(builder, sum, min_length_squared))));
+      /* At right angles to the longer one, for the minor axis to be just the minimum. */
+      nir_def * const new_shorter = nir_fmul(
+         builder,
+         nir_vec2(builder, nir_fneg(builder, nir_channel(builder, new_longer, 1)),
+                  nir_channel(builder, new_longer, 0)),
+         nir_fmul(builder, min_length, nir_frsq(builder, new_longer_squared)));
+
+      for (unsigned screen_axis = 0; screen_axis < 2; ++screen_axis) {
+         nir_def * const is_this_longer =
+            screen_axis ? y_is_longer : nir_inot(builder, y_is_longer);
+         results[screen_axis] = nir_bcsel(
+            builder, nir_bcsel(builder, is_this_longer, is_longer_short, is_minor_short),
+            nir_fdiv(builder, nir_bcsel(builder, is_this_longer, new_longer, new_shorter), size),
+            derivatives[screen_axis]);
+      }
+   } else {
+      /* No anisotropic filtering: only the lengths matter. */
+      for (unsigned screen_axis = 0; screen_axis < 2; ++screen_axis) {
+         nir_def * replacement[3] = {zero, zero, zero};
+         unsigned const replacement_component = MIN2(screen_axis, component_count - 1u);
+         replacement[replacement_component] =
+            nir_fdiv(builder, min_length, nir_channel(builder, size, replacement_component));
+         results[screen_axis] = nir_bcsel(
+            builder, nir_flt(builder, lengths_squared[screen_axis], min_length_squared),
+            nir_vec(builder, replacement, component_count), derivatives[screen_axis]);
+      }
+   }
+
+   for (unsigned screen_axis = 0; screen_axis < 2; ++screen_axis) {
+      nir_src_rewrite(&tex->src[src_indices[screen_axis]].src,
+                      nir_pad_vector_imm_int(builder, results[screen_axis], 0,
+                                             derivative_components));
+   }
+}
+
 static bool
 terascale_nir_lower_tex_instr(nir_builder * const builder, nir_tex_instr * const tex,
                               UNUSED void * const callback_data)
@@ -81,6 +197,24 @@ terascale_nir_lower_tex_instr(nir_builder * const builder, nir_tex_instr * const
        tex->op == nir_texop_lod || tex->op == nir_texop_tg4) {
       int const tex_coord_src_index = nir_tex_instr_src_index(tex, nir_tex_src_coord);
       assert(tex_coord_src_index >= 0);
+
+      if (tex->op == nir_texop_tex && nir_tex_instr_src_index(tex, nir_tex_src_min_lod) >= 0) {
+         /* The minimum is applied to the derivatives. */
+         progress = true;
+         nir_def * coord = tex->src[tex_coord_src_index].src.ssa;
+         if (tex->is_array) {
+            coord = nir_trim_vector(builder, coord, coord->num_components - 1u);
+         }
+         bool const has_derivatives = nir_shader_supports_implicit_lod(builder->shader);
+         nir_def * const zero = nir_imm_zero(builder, coord->num_components, 32);
+         nir_tex_instr_add_src(tex, nir_tex_src_ddx,
+                               has_derivatives ? nir_ddx_coarse(builder, coord) : zero);
+         nir_tex_instr_add_src(tex, nir_tex_src_ddy,
+                               has_derivatives ? nir_ddy_coarse(builder, coord) : zero);
+         tex->op = nir_texop_txd;
+      }
+
+      /* (adding sources moves them) */
       nir_src * const tex_coord_src = &tex->src[tex_coord_src_index].src;
 
       if (tex->is_array && tex->op != nir_texop_lod) {
@@ -300,6 +434,11 @@ terascale_nir_lower_tex_instr(nir_builder * const builder, nir_tex_instr * const
                            cube_zero));
             }
          }
+      }
+
+      if (tex->op == nir_texop_txd && nir_tex_instr_src_index(tex, nir_tex_src_min_lod) >= 0) {
+         progress = true;
+         terascale_nir_lower_txd_min_lod(builder, tex);
       }
 
       if (tex->op == nir_texop_tg4 &&

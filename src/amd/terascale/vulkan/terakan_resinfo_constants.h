@@ -28,6 +28,7 @@
 #include "terakan_descriptor.h"
 
 #include "compiler/shader_enums.h"
+#include "util/bitscan.h"
 #include "util/bitset.h"
 #include "util/macros.h"
 
@@ -56,6 +57,12 @@ struct terakan_resinfo_constants_usage {
     * are then the next three constant dwords.
     */
    uint32_t num_workgroups;
+
+   /* The hardware samplers whose LOD bias the shader needs, as it takes part in what a minimum LOD in
+    * the shader is compared with. Each has a constant dword, a floating-point number, after those
+    * above.
+    */
+   uint32_t sampler_lod_biases;
 
    /* Constant dword indices are counts of bits in `cube_elements_or_buffer_size_for_mutable_srvs`
     * set prior to the bit for the given index of the SRV in the mutable SRV range.
@@ -94,7 +101,8 @@ struct terakan_resinfo_constants_state {
    struct terakan_resinfo_constants_state_stage stages_[MESA_SHADER_COMPUTE + 1];
 
    uint32_t written_constants_[MESA_SHADER_COMPUTE + 1]
-                              [5 + TERAKAN_SRV_RANGE_MUTABLE_MAX_COUNT_NON_PIXEL_OR_PIXEL];
+                              [5 + TERAKAN_SAMPLER_HW_COUNT_PER_STAGE +
+                               TERAKAN_SRV_RANGE_MUTABLE_MAX_COUNT_NON_PIXEL_OR_PIXEL];
 };
 
 /* Pass a NULL usage to disable the resource info constants for the stage completely. */
@@ -134,13 +142,22 @@ terakan_resinfo_constants_set_view_index(struct terakan_resinfo_constants_state 
    state->view_index_ = view_index;
 }
 
+/* The constant dwords before those of the samplers. */
+static inline uint8_t
+terakan_resinfo_constants_usage_dwords_before_samplers(
+   struct terakan_resinfo_constants_usage const * const usage)
+{
+   return (usage->base_instance ? 1 : 0) + (usage->view_index ? 1 : 0) +
+          (usage->num_workgroups ? 3 : 0);
+}
+
 /* The constant dwords before those of the SRVs. */
 static inline uint8_t
 terakan_resinfo_constants_usage_leading_dwords(
    struct terakan_resinfo_constants_usage const * const usage)
 {
-   return (usage->base_instance ? 1 : 0) + (usage->view_index ? 1 : 0) +
-          (usage->num_workgroups ? 3 : 0);
+   return terakan_resinfo_constants_usage_dwords_before_samplers(usage) +
+          util_bitcount(usage->sampler_lod_biases);
 }
 
 /* For draws whose first instance the device reads from memory itself: before the constants are

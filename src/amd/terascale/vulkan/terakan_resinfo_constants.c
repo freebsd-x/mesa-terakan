@@ -44,7 +44,8 @@ terakan_resinfo_constants_apply(struct terakan_gfx_command_writer * const comman
                                               : BITFIELD_MASK(MESA_SHADER_FRAGMENT + 1))) {
       struct terakan_resinfo_constants_state_stage * const stage = &state->stages_[stage_index];
 
-      uint32_t constants[5 + TERAKAN_SRV_RANGE_MUTABLE_MAX_COUNT_NON_PIXEL_OR_PIXEL];
+      uint32_t constants[5 + TERAKAN_SAMPLER_HW_COUNT_PER_STAGE +
+                         TERAKAN_SRV_RANGE_MUTABLE_MAX_COUNT_NON_PIXEL_OR_PIXEL];
       uint8_t constant_count = 0;
 
       if (stage->usage.base_instance) {
@@ -57,6 +58,15 @@ terakan_resinfo_constants_apply(struct terakan_gfx_command_writer * const comman
          constants[constant_count++] = state->num_workgroups_[0];
          constants[constant_count++] = state->num_workgroups_[1];
          constants[constant_count++] = state->num_workgroups_[2];
+      }
+
+      u_foreach_bit (sampler_index, stage->usage.sampler_lod_biases) {
+         float const lod_bias =
+            terakan_sampler_lod_bias_to_float(G_03C008_LOD_BIAS(
+               terakan_hw_config_sqk_get_sampler(&command_writer->hw_config_sqk,
+                                                 (mesa_shader_stage)stage_index, sampler_index)
+                  ->sampler[2]));
+         memcpy(&constants[constant_count++], &lod_bias, sizeof(lod_bias));
       }
 
       uint8_t const stage_mutable_srv_count =

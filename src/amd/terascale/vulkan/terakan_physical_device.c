@@ -450,7 +450,7 @@ terakan_physical_device_get_capabilities(
    features_out->shaderClipDistance = true;
    features_out->shaderCullDistance = true;
    /* TODO(Triang3l): shaderFloat64. */
-   /* TODO(Triang3l): shaderResourceMinLod. */
+   features_out->shaderResourceMinLod = true;
    features_out->variableMultisampleRate = true;
    features_out->inheritedQueries = true;
 

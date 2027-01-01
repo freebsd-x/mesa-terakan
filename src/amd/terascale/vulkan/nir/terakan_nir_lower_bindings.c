@@ -510,6 +510,30 @@ terakan_nir_gather_resinfo_constants_usage_cube_elements_or_buffer_size_instr(
 
    if (instr->type == nir_instr_type_tex) {
       nir_tex_instr * const tex = nir_instr_as_tex(instr);
+      if (tex->op == nir_texop_lod_bias) {
+         int const handle_src_index = nir_tex_instr_src_index(tex, nir_tex_src_sampler_handle);
+         assert(handle_src_index >= 0);
+         nir_binding const binding = nir_chase_binding(tex->src[handle_src_index].src);
+         assert(binding.success);
+         if (unlikely(!binding.success)) {
+            return false;
+         }
+         struct terakan_nir_pipeline_layout_binding const pipeline_layout_binding =
+            state->get_binding_functions->sampler(&binding, builder->shader->info.stage,
+                                                  state->get_binding_functions_data);
+         if (unlikely(pipeline_layout_binding.array_size == 0)) {
+            return false;
+         }
+         builder->cursor = nir_before_instr(instr);
+         struct terakan_nir_binding const hw_sampler_binding =
+            terakan_nir_get_binding(builder, &binding, pipeline_layout_binding.array_size,
+                                    pipeline_layout_binding.sampler_base, true);
+         if (likely(hw_sampler_binding.array_size != 0)) {
+            state->resinfo_constants_usage->sampler_lod_biases |=
+               BITFIELD_RANGE(hw_sampler_binding.base, hw_sampler_binding.array_size);
+         }
+         return true;
+      }
       if (tex->op != nir_texop_txs) {
          return false;
       }
@@ -1135,10 +1159,57 @@ terakan_nir_image_uav_coord(nir_builder * const builder, nir_def * const image_c
          : nir_imm_zero(builder, 1, 32));
 }
 
+/* The LOD bias of a sampler is a constant dword (`terakan_resinfo_constants_usage`). */
+static void
+terakan_nir_lower_bindings_instr_lod_bias(nir_builder * const builder, nir_tex_instr * const tex,
+                                          struct terakan_nir_lower_bindings_state * const state)
+{
+   int const handle_src_index = nir_tex_instr_src_index(tex, nir_tex_src_sampler_handle);
+   assert(handle_src_index >= 0);
+   nir_binding const binding = nir_chase_binding(tex->src[handle_src_index].src);
+   struct terakan_nir_binding hw_sampler_binding = {};
+   if (likely(binding.success)) {
+      struct terakan_nir_pipeline_layout_binding const pipeline_layout_binding =
+         state->get_binding_functions->sampler(&binding, builder->shader->info.stage,
+                                               state->get_binding_functions_data);
+      if (likely(pipeline_layout_binding.array_size != 0)) {
+         hw_sampler_binding =
+            terakan_nir_get_binding(builder, &binding, pipeline_layout_binding.array_size,
+                                    pipeline_layout_binding.sampler_base, false);
+      }
+   }
+   if (unlikely(hw_sampler_binding.array_size == 0)) {
+      terakan_nir_lower_bindings_instr_to_null(&tex->instr);
+      return;
+   }
+
+   uint32_t const sampler_lod_biases = state->resinfo_constants_usage->sampler_lod_biases;
+   assert(sampler_lod_biases & BITFIELD_BIT(hw_sampler_binding.base));
+   unsigned const constant_dword_index =
+      terakan_resinfo_constants_usage_dwords_before_samplers(state->resinfo_constants_usage) +
+      util_bitcount(sampler_lod_biases & BITFIELD_MASK(hw_sampler_binding.base));
+   BITSET_SET(state->sqk_usage_accum->srvs, TERAKAN_SRV_RANGE_RESINFO_CONSTANTS);
+   nir_def_replace(
+      &tex->def,
+      nir_load_buffer_resource_r600(
+         builder, 1, 32, nir_imm_zero(builder, 1, 32), hw_sampler_binding.array_index_opt.def,
+         .access = ACCESS_CAN_REORDER | (builder->shader->info.stage == MESA_SHADER_FRAGMENT
+                                            ? ACCESS_INCLUDE_HELPERS
+                                            : 0),
+         .binding = TERAKAN_SRV_RANGE_RESINFO_CONSTANTS,
+         .base = (uint16_t)sizeof(uint32_t) * constant_dword_index,
+         .format = PIPE_FORMAT_R32_UINT));
+}
+
 static bool
 terakan_nir_lower_bindings_instr_tex(nir_builder * const builder, nir_tex_instr * const tex,
                                      struct terakan_nir_lower_bindings_state * const state)
 {
+   if (tex->op == nir_texop_lod_bias) {
+      terakan_nir_lower_bindings_instr_lod_bias(builder, tex, state);
+      return true;
+   }
+
    terakan_nir_get_pipeline_layout_binding_function const get_texture_binding_function =
       tex->sampler_dim == GLSL_SAMPLER_DIM_BUF ? state->get_binding_functions->uniform_texel_buffer
                                                : state->get_binding_functions->sampled_image;

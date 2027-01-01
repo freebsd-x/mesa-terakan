@@ -48,6 +48,9 @@ bool terascale_nir_lower_txb_to_txd(nir_shader * shader);
  *
  * `terascale_nir_lower_txb_to_txd` must be done beforehand.
  *
+ * Where there is a minimum LOD, this adds a `nir_texop_lod_bias` query of the sampler, which has to be
+ * lowered along with the bindings.
+ *
  * This doesn't lower descriptor information queries, as that may depend on the bindings in the
  * shader ABI of the client API implementation.
  */

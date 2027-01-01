@@ -451,6 +451,13 @@ terakan_sampler_lod_bias_from_float(float const lod_bias)
    return (int32_t)(CLAMP(lod_bias, -0x1.0p5f, 0x1.0p5f - 0x1.0p-8f) * 0x1.0p8f);
 }
 
+/* From the 14-bit field of the descriptor. */
+static inline float
+terakan_sampler_lod_bias_to_float(uint32_t const lod_bias)
+{
+   return (float)util_sign_extend(lod_bias, 14) * 0x1.0p-8f;
+}
+
 static inline uint32_t
 terakan_sampler_min_max_lod_from_float(float lod)
 {
