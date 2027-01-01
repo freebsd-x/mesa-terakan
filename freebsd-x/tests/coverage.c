@@ -1,5 +1,5 @@
 /* Tries alpha to coverage on the card, with 2, 4 and 8 samples: the more opaque a pixel, the more of
- * its samples are drawn to. Off, and with an integer image, all of them are. Each sample of each pixel
+ * its samples are drawn to; and alphaToOne, which has the alpha 1 after that. Off, and with an integer image, all of them are. Each sample of each pixel
  * is then drawn to a plain image by texelFetch, and read.
  *   glslangValidator -V --vn coverage_frag -o coverage_frag.h coverage.frag (and so on)
  *   cc -o coverage coverage.c -I/usr/local/include -L/usr/local/lib -lvulkan
@@ -12,6 +12,8 @@
 #include "samples_vert.h"
 #include "coverage_frag.h"
 #include "coverage_uint_frag.h"
+#include "coverage_depth_frag.h"
+#include "coverage_rgb_frag.h"
 #include "coverage_read_uint_frag.h"
 #include "samples_read_frag.h"
 
@@ -21,7 +23,7 @@ enum { W = 24, H = 20 };
 
 static VkPhysicalDevice physical;
 static VkDevice device;
-static VkBool32 to_coverage;
+static VkBool32 to_coverage, to_one;
 static VkFormat many = FORMAT;   /* of an image with several samples */
 
 static uint32_t memory_type(uint32_t bits, VkMemoryPropertyFlags want)
@@ -86,7 +88,7 @@ static int make_pipeline(VkPipeline * out, VkPipelineLayout layout, VkRenderPass
    VkRect2D const scissor = {{0, 0}, {W, H}};
    VkPipelineViewportStateCreateInfo const vp = {.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO, .viewportCount = 1, .pViewports = &port, .scissorCount = 1, .pScissors = &scissor};
    VkPipelineRasterizationStateCreateInfo const rs = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO, .polygonMode = VK_POLYGON_MODE_FILL, .cullMode = VK_CULL_MODE_NONE, .lineWidth = 1};
-   VkPipelineMultisampleStateCreateInfo const ms = {.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO, .rasterizationSamples = samples, .pSampleMask = &mask, .alphaToCoverageEnable = to_coverage};
+   VkPipelineMultisampleStateCreateInfo const ms = {.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO, .rasterizationSamples = samples, .pSampleMask = &mask, .alphaToCoverageEnable = to_coverage, .alphaToOneEnable = to_one};
    VkPipelineColorBlendAttachmentState const ba = {.colorWriteMask = 0xf};
    VkPipelineColorBlendStateCreateInfo const cb = {.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, .attachmentCount = 1, .pAttachments = &ba};
    VkGraphicsPipelineCreateInfo const gp = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .stageCount = 2, .pStages = stages, .pVertexInputState = &vi, .pInputAssemblyState = &ia, .pViewportState = &vp, .pRasterizationState = &rs, .pMultisampleState = &ms, .pColorBlendState = &cb, .layout = layout, .renderPass = pass};
@@ -115,7 +117,11 @@ int main(void)
    if (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU && getenv("TRY_ON_CPU") == NULL) { printf("FAIL  that is not the card\n"); return 2; }
    float const priority = 1.0f;
    VkDeviceQueueCreateInfo const qci = {.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueCount = 1, .pQueuePriorities = &priority};
-   VkDeviceCreateInfo const dci = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .queueCreateInfoCount = 1, .pQueueCreateInfos = &qci};
+   VkPhysicalDeviceFeatures can, enabled = {0};
+   vkGetPhysicalDeviceFeatures(physical, &can);
+   enabled.alphaToOne = can.alphaToOne;
+   if (!can.alphaToOne) printf("      alphaToOne isn't offered\n");
+   VkDeviceCreateInfo const dci = {.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .queueCreateInfoCount = 1, .pQueueCreateInfos = &qci, .pEnabledFeatures = &enabled};
    MUST(vkCreateDevice(physical, &dci, NULL, &device));
    VkQueue queue;
    vkGetDeviceQueue(device, 0, 0, &queue);
@@ -133,9 +139,9 @@ int main(void)
    uint8_t (*bytes)[H][W][4];
    MUST(vkMapMemory(device, memory, 0, size, 0, (void **)&bytes));
 
-   VkShaderModule vert, read, read_uint, floats, uints;
+   VkShaderModule vert, read, read_uint, floats, uints, depths, rgb;
    if (make_module(&vert, samples_vert, sizeof(samples_vert)) || make_module(&read, samples_read_frag, sizeof(samples_read_frag)) || make_module(&read_uint, coverage_read_uint_frag, sizeof(coverage_read_uint_frag)) ||
-       make_module(&floats, coverage_frag, sizeof(coverage_frag)) || make_module(&uints, coverage_uint_frag, sizeof(coverage_uint_frag))) return 2;
+       make_module(&floats, coverage_frag, sizeof(coverage_frag)) || make_module(&uints, coverage_uint_frag, sizeof(coverage_uint_frag)) || make_module(&depths, coverage_depth_frag, sizeof(coverage_depth_frag)) || make_module(&rgb, coverage_rgb_frag, sizeof(coverage_rgb_frag))) return 2;
    VkDescriptorSetLayoutBinding const bind = {.binding = 0, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .descriptorCount = 1, .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT};
    VkDescriptorSetLayoutCreateInfo const slci = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 1, .pBindings = &bind};
    VkDescriptorSetLayout set_layout;
@@ -162,8 +168,11 @@ int main(void)
    VkImageSubresourceLayers const layers = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
    VkImageSubresourceRange const range = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
    int failed = 0;
-   struct { char const * name; VkBool32 on, integer; } const cases[] = {{"off", VK_FALSE, VK_FALSE}, {"on", VK_TRUE, VK_FALSE}, {"off, an integer image", VK_FALSE, VK_TRUE}, {"on, an integer image", VK_TRUE, VK_TRUE}};
-   for (uint32_t samples = 2; samples <= 8; samples *= 2) for (int c = 0; c < 4; ++c) {
+   struct { char const * name; VkBool32 on, integer, one, depth; } const cases[] = {
+      {"off", 0, 0, 0, 0}, {"on", 1, 0, 0, 0}, {"off, an integer image", 0, 1, 0, 0}, {"on, an integer image", 1, 1, 0, 0}, {"on, with depth", 1, 0, 0, 1},
+      {"off, alpha to one", 0, 0, 1, 0}, {"on, alpha to one", 1, 0, 1, 0}, {"off, an integer image, alpha to one", 0, 1, 1, 0}, {"on, alpha to one, with depth", 1, 0, 1, 1}, {"off, alpha to one, none written", 0, 0, 1, 0}};
+   for (uint32_t samples = 2; samples <= 8; samples *= 2) for (int c = 0; c < 10; ++c) {
+      if (cases[c].one && !can.alphaToOne) continue;
       if (!(props.limits.framebufferColorSampleCounts & props.limits.sampledImageColorSampleCounts & props.limits.sampledImageIntegerSampleCounts & samples)) { if (c == 0) printf("      %u samples aren't offered\n", samples); continue; }
       many = cases[c].integer ? VK_FORMAT_R8G8B8A8_UINT : FORMAT;
       for (uint32_t i = 0; i < size; ++i) ((uint8_t *)bytes)[i] = 7;
@@ -173,8 +182,9 @@ int main(void)
       VkPipeline writer;
       if (make_image(&src, samples) || make_pass(&pass, samples, VK_ATTACHMENT_LOAD_OP_CLEAR) || make_framebuffer(&fb, pass, src.view)) return 2;
       to_coverage = cases[c].on;
-      if (make_pipeline(&writer, layout, pass, vert, cases[c].integer ? uints : floats, samples, ~0u)) return 2;
-      to_coverage = VK_FALSE;
+      to_one = cases[c].one;
+      if (make_pipeline(&writer, layout, pass, vert, c == 9 ? rgb : cases[c].integer ? uints : cases[c].depth ? depths : floats, samples, ~0u)) return 2;
+      to_coverage = to_one = VK_FALSE;
       for (uint32_t s = 0; s < samples; ++s)
          if (make_image(&plain[s], VK_SAMPLE_COUNT_1_BIT) || make_framebuffer(&plain_fb[s], plain_pass, plain[s].view)) return 2;
       VkDescriptorSetAllocateInfo const dsai = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, .descriptorPool = pool, .descriptorSetCount = 1, .pSetLayouts = &set_layout};
@@ -227,7 +237,7 @@ int main(void)
       int wrong = 0, drawn[W] = {0};
       for (int y = 0; y < H; ++y)
          for (int x = 0; x < W; ++x) {
-            int const alpha = (x * 255 * 2 + 23) / 46;
+            int const alpha = cases[c].one && !cases[c].integer ? 255 : (x * 255 * 2 + 23) / 46;
             int covered = 0, bad = 0;
             for (int s = 0; s < (int)samples; ++s) {
                uint8_t const * got = bytes[s][y][x];
@@ -236,13 +246,13 @@ int main(void)
             }
             drawn[x] += covered;
             /* How many is up to the card, and it may be another number in the next pixel, but not far off. */
-            if (c == 1) bad |= abs(23 * covered - x * (int)samples) > 23 || (x == 0 && covered != 0) || (x == W - 1 && covered != (int)samples);
+            if (cases[c].on && !cases[c].integer) bad |= abs(23 * covered - x * (int)samples) > 23 || (x == 0 && covered != 0) || (x == W - 1 && covered != (int)samples);
             else bad |= covered != (int)samples;
             if (bad && ++wrong <= 4) printf("      at %d,%d: %d of %u samples, alpha %d\n", x, y, covered, samples, bytes[0][y][x][3]);
          }
       /* (Not compared with the one beside it, where a pattern to spread the samples may differ.) */
       for (int x = 2; x < W; ++x) if (drawn[x] < drawn[x - 2]) { ++wrong; printf("      column %d has fewer samples than the second before: %d, %d\n", x, drawn[x], drawn[x - 2]); }
-      if (c == 3 && wrong && getenv("TRY_ON_CPU")) { printf("      %u samples, %s: the CPU's driver doesn't leave it out, as Vulkan asks\n", samples, cases[c].name); continue; }
+      if ((c == 3 || c == 7 || c == 8) && wrong && getenv("TRY_ON_CPU")) { printf("      %u samples, %s: the CPU's driver doesn't do it as Vulkan asks\n", samples, cases[c].name); continue; }
       printf("%s  %u samples, %s: %d wrong\n", wrong ? "FAIL" : "ok  ", samples, cases[c].name, wrong);
       if (c == 1) { printf("      samples for each pixel:"); for (int x = 0; x < W; ++x) printf(" %.2f", (double)drawn[x] / H); printf("\n"); }
       failed += wrong != 0;
