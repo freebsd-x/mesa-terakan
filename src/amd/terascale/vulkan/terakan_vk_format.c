@@ -298,6 +298,31 @@ terakan_vk_GetPhysicalDeviceImageFormatProperties2(
       return VK_ERROR_FORMAT_NOT_SUPPORTED;
    }
 
+   /* With extended usage, the usage may be one of only the formats of the views. */
+   if (!(pImageFormatInfo->flags & VK_IMAGE_CREATE_EXTENDED_USAGE_BIT)) {
+      /* Of the features, any is enough. */
+      static struct {
+         VkImageUsageFlags usage;
+         VkFormatFeatureFlags2 features;
+      } const usages_features[] = {
+         {VK_IMAGE_USAGE_TRANSFER_SRC_BIT, VK_FORMAT_FEATURE_2_TRANSFER_SRC_BIT},
+         {VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_FORMAT_FEATURE_2_TRANSFER_DST_BIT},
+         {VK_IMAGE_USAGE_SAMPLED_BIT, VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_BIT},
+         {VK_IMAGE_USAGE_STORAGE_BIT, VK_FORMAT_FEATURE_2_STORAGE_IMAGE_BIT},
+         {VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, VK_FORMAT_FEATURE_2_COLOR_ATTACHMENT_BIT},
+         {VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+          VK_FORMAT_FEATURE_2_DEPTH_STENCIL_ATTACHMENT_BIT},
+         {VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT, VK_FORMAT_FEATURE_2_COLOR_ATTACHMENT_BIT |
+                                                  VK_FORMAT_FEATURE_2_DEPTH_STENCIL_ATTACHMENT_BIT},
+      };
+      for (unsigned i = 0; i < ARRAY_SIZE(usages_features); ++i) {
+         if ((pImageFormatInfo->usage & usages_features[i].usage) &&
+             !(features & usages_features[i].features)) {
+            return VK_ERROR_FORMAT_NOT_SUPPORTED;
+         }
+      }
+   }
+
    VkImageFormatProperties image_format_properties;
 
    bool const is_target =
