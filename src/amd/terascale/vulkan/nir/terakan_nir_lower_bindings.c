@@ -570,14 +570,6 @@ terakan_nir_gather_resinfo_constants_usage_cube_elements_or_buffer_size_instr(
 
       case nir_intrinsic_bindless_image_size:
          switch (nir_intrinsic_image_dim(intrinsic)) {
-         case GLSL_SAMPLER_DIM_CUBE:
-            if (!nir_intrinsic_image_array(intrinsic) ||
-                !(nir_def_components_read(&intrinsic->def) & BITFIELD_BIT(2))) {
-               return false;
-            }
-            binding_src = &intrinsic->src[0];
-            get_binding_function = state->get_binding_functions->storage_image;
-            break;
          case GLSL_SAMPLER_DIM_BUF:
             if (state->use_get_buffer_resinfo) {
                return false;
@@ -2166,25 +2158,6 @@ terakan_nir_lower_bindings_instr_image_size(nir_builder * const builder,
 
    bool const is_array = nir_intrinsic_image_array(intrinsic);
 
-   /* For cube map arrays, for which the `GET_TEXTURE_RESINFO` instruction doesn't provide the layer
-    * count, construct the size from the query instruction result and the layer count from the
-    * constant buffer, depending on which components are read.
-    */
-   nir_def * layer_count = NULL;
-   if (dimensionality == GLSL_SAMPLER_DIM_CUBE && is_array) {
-      unsigned const components_read = nir_def_components_read(&intrinsic->def);
-      if (components_read & BITFIELD_BIT(2)) {
-         layer_count = terakan_nir_load_resinfo_constants_cube_elements(
-            builder, mutable_srv_binding.base, binding_array_index, include_helpers, state);
-         if (!(components_read & BITFIELD_MASK(2))) {
-            nir_def * const undef = nir_undef(builder, 1, 32);
-            assert(intrinsic->def.num_components == 3);
-            nir_def_replace(&intrinsic->def, nir_vec3(builder, undef, undef, layer_count));
-            return;
-         }
-      }
-   }
-
    BITSET_SET_RANGE(state->sqk_usage_accum->srvs, first_srv_index, last_srv_index);
    nir_def * const image_info =
       dimensionality == GLSL_SAMPLER_DIM_MS
@@ -2201,15 +2174,18 @@ terakan_nir_lower_bindings_instr_image_size(nir_builder * const builder,
       size_components[component_index] = nir_channel(builder, image_info, component_index);
    }
    if (is_array) {
-      if (layer_count == NULL) {
-         layer_count = nir_channel(builder, image_info, 2);
-         if (dimensionality == GLSL_SAMPLER_DIM_1D) {
-            /* For 1D array views, `GET_TEXTURE_RESINFO` returns the layer count in Y and 0 in Z,
-             * but they may be promoted to 2D.
-             */
-            layer_count = nir_icsel_eqz(builder, layer_count, nir_channel(builder, image_info, 1),
-                                        layer_count);
-         }
+      nir_def * layer_count = nir_channel(builder, image_info, 2);
+      if (dimensionality == GLSL_SAMPLER_DIM_1D) {
+         /* For 1D array views, `GET_TEXTURE_RESINFO` returns the layer count in Y and 0 in Z,
+          * but they may be promoted to 2D.
+          */
+         layer_count = nir_icsel_eqz(builder, layer_count, nir_channel(builder, image_info, 1),
+                                     layer_count);
+      } else if (dimensionality == GLSL_SAMPLER_DIM_CUBE) {
+         /* Cubes are bound as 2D arrays of faces (`terakan_vk_image_view::storage_srv`).
+          * Divide by 6, this is exact for all the layer counts possible.
+          */
+         layer_count = nir_ushr_imm(builder, nir_imul_imm(builder, layer_count, 43691), 18);
       }
       size_components[layer_size_num_components] = layer_count;
    }

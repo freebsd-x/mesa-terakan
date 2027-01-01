@@ -231,7 +231,10 @@ terakan_vk_UpdateDescriptorSets(VkDevice const device, uint32_t const descriptor
                if (image_view != NULL &&
                    G_03001C_TYPE(image_view->srv.srv[7]) == V_03001C_SQ_TEX_VTX_VALID_TEXTURE) {
                   dst_srv->bo = image_view->bo;
-                  dst_srv->srv = image_view->srv;
+                  dst_srv->srv =
+                     descriptor_write->descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE
+                        ? image_view->storage_srv
+                        : image_view->srv;
                } else {
                   dst_srv->bo = NULL;
                }

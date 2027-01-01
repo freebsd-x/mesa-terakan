@@ -520,6 +520,7 @@ terakan_vk_CreateImageView(VkDevice const deviceHandle,
    image_view->bo = image->bo;
 
    image_view->srv = (struct terakan_srv_descriptor){};
+   image_view->storage_srv = (struct terakan_srv_descriptor){};
    image_view->color = (struct terakan_color_descriptor){};
    image_view->color_meta = (struct terakan_color_meta_descriptor){};
    image_view->depth_stencil = (struct terakan_depth_stencil_descriptor){};
@@ -594,20 +595,27 @@ terakan_vk_CreateImageView(VkDevice const deviceHandle,
          }
 #endif
 
-         terakan_image_create_srv_descriptor(
-            &descriptor_create_info, srv_dimensionality,
+         uint16_t const srv_swizzle =
             (uint16_t)terakan_vk_format_component_swizzle_non_identity_to_hw(
                image_view->vk.swizzle.r) |
-               ((uint16_t)terakan_vk_format_component_swizzle_non_identity_to_hw(
-                   image_view->vk.swizzle.g)
-                << 3) |
-               ((uint16_t)terakan_vk_format_component_swizzle_non_identity_to_hw(
-                   image_view->vk.swizzle.b)
-                << (3 * 2)) |
-               ((uint16_t)terakan_vk_format_component_swizzle_non_identity_to_hw(
-                   image_view->vk.swizzle.a)
-                << (3 * 3)),
-            &image_view->srv);
+            ((uint16_t)terakan_vk_format_component_swizzle_non_identity_to_hw(
+                image_view->vk.swizzle.g)
+             << 3) |
+            ((uint16_t)terakan_vk_format_component_swizzle_non_identity_to_hw(
+                image_view->vk.swizzle.b)
+             << (3 * 2)) |
+            ((uint16_t)terakan_vk_format_component_swizzle_non_identity_to_hw(
+                image_view->vk.swizzle.a)
+             << (3 * 3));
+         terakan_image_create_srv_descriptor(&descriptor_create_info, srv_dimensionality,
+                                             srv_swizzle, &image_view->srv);
+         if (srv_dimensionality == V_030000_SQ_TEX_DIM_CUBEMAP) {
+            terakan_image_create_srv_descriptor(&descriptor_create_info,
+                                                V_030000_SQ_TEX_DIM_2D_ARRAY, srv_swizzle,
+                                                &image_view->storage_srv);
+         } else {
+            image_view->storage_srv = image_view->srv;
+         }
 
          terakan_image_create_color_descriptor(&descriptor_create_info, color_resource_type,
                                                &image_view->color, &image_view->color_meta);

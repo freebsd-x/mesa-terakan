@@ -169,6 +169,10 @@ struct terakan_vk_image_view {
    struct terakan_bo const * bo;
 
    struct terakan_srv_descriptor srv;
+   /* For storage image descriptors: like `srv`, but with cubes as 2D arrays of their faces, as
+    * loading without sampling doesn't select the face of a cubemap.
+    */
+   struct terakan_srv_descriptor storage_srv;
 
    /* Used for both RTVs and UAVs, so `INFO.RAT` is not specifically defined. */
    struct terakan_color_descriptor color;
