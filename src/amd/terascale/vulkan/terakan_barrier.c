@@ -290,9 +290,6 @@ terakan_barrier_emit_pending_actions(struct terakan_gfx_command_writer * const c
       actions |= TERAKAN_BARRIER_ACTION_PARTIAL_FLUSH_CP_THROUGH_VS;
    }
    command_writer->pending_barrier_actions &= ~actions;
-   command_writer->post_buffer_copy_write_barrier_actions &= ~actions;
-   command_writer->post_color_image_copy_write_barrier_actions &= ~actions;
-   command_writer->post_depth_stencil_image_copy_write_barrier_actions &= ~actions;
 
    uint32_t cp_coher_cntl_cb_db_dest_base_ena = 0;
    uint32_t cp_coher_cntl = 0;
@@ -480,4 +477,14 @@ terakan_vk_CmdPipelineBarrier2(VkCommandBuffer const commandBuffer,
                                          barrier->dstAccessMask, false,
                                          barrier->subresourceRange.aspectMask);
    }
+
+   /* All copies so far are covered by what is pending now, as it will be emitted before anything
+    * that follows. This must not be done when it is emitted, because that happens within the next
+    * copy, which has already requested the actions for its own writes by then.
+    */
+   enum terakan_barrier_action_flags const pending_actions =
+      command_writer->pending_barrier_actions;
+   command_writer->post_buffer_copy_write_barrier_actions &= ~pending_actions;
+   command_writer->post_color_image_copy_write_barrier_actions &= ~pending_actions;
+   command_writer->post_depth_stencil_image_copy_write_barrier_actions &= ~pending_actions;
 }
