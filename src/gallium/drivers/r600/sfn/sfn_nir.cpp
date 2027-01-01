@@ -999,6 +999,8 @@ r600_finalize_and_optimize_shader(r600::Shader *shader)
 r600::Shader *
 r600_schedule_shader(r600::Shader *shader)
 {
+   r600::distribute_scalar_fetch_results(*shader);
+
    auto scheduled_shader = r600::schedule(shader);
    if (r600::sfn_log.has_debug_flag(r600::SfnLog::steps)) {
       std::cerr << "Shader after scheduling\n";

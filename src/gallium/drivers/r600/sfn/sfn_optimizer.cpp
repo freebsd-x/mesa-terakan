@@ -1145,4 +1145,54 @@ SimplifySourceVecVisitor::visit(IfInstr *instr)
    (void)instr;
 }
 
+void
+distribute_scalar_fetch_results(Shader& shader)
+{
+   std::array<int, 4> chan_use = {0, 0, 0, 0};
+
+   for (auto& block : shader.func()) {
+      for (auto& instr : *block) {
+         auto fetch = dynamic_cast<FetchInstr *>(instr);
+         if (!fetch || fetch->is_dead())
+            continue;
+
+         int num_values = 0;
+         int chan = 0;
+         for (int i = 0; i < 4; ++i) {
+            if (fetch->dest_swizzle(i) < 6) {
+               ++num_values;
+               chan = i;
+               ++chan_use[i];
+            }
+         }
+
+         if (num_values != 1 || fetch->opcode() != vc_fetch)
+            continue;
+
+         auto reg = fetch->dst()[chan];
+         if (!reg->has_flag(Register::ssa) || reg->has_flag(Register::addr_or_idx) ||
+             reg->parents().size() != 1)
+            continue;
+
+         /* In other instructions the register may be a part of a vector */
+         if (!std::all_of(reg->uses().begin(), reg->uses().end(), [](Instr *use) {
+                return use->as_alu() != nullptr;
+             }))
+            continue;
+
+         --chan_use[chan];
+         int new_chan = chan;
+         for (int i = 0; i < 4; ++i) {
+            if (chan_use[i] < chan_use[new_chan] && fetch->dest_swizzle(i) == 7 &&
+                reg->can_switch_to_chan(i))
+               new_chan = i;
+         }
+         ++chan_use[new_chan];
+
+         if (new_chan != chan)
+            fetch->switch_dest_chan(chan, new_chan);
+      }
+   }
+}
+
 } // namespace r600

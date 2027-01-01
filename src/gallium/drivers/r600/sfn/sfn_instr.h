@@ -351,6 +351,9 @@ public:
    const RegisterVec4::Swizzle& all_dest_swizzle() const { return m_dest_swizzle; }
    const RegisterVec4& dst() const { return m_dest; }
 
+   /* Move the destination in old_chan to the unused new_chan */
+   void switch_dest_chan(int old_chan, int new_chan);
+
    void update_indirect_addr(PRegister old_reg, PRegister addr) override;
 
    void pin_registers() override;

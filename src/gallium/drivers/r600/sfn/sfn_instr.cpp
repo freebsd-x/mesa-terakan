@@ -566,6 +566,25 @@ InstrWithVectorResult::InstrWithVectorResult(const InstrWithVectorResult& orig):
 {
 }
 
+void
+InstrWithVectorResult::switch_dest_chan(int old_chan, int new_chan)
+{
+   assert(m_dest_swizzle[old_chan] < 6);
+   assert(m_dest_swizzle[new_chan] == 7);
+
+   auto reg = m_dest[old_chan];
+   auto unused = m_dest[new_chan];
+
+   reg->set_chan(new_chan);
+   if (unused->chan() < 4)
+      unused->set_chan(old_chan);
+
+   m_dest.set_value(old_chan, unused);
+   m_dest.set_value(new_chan, reg);
+
+   std::swap(m_dest_swizzle[old_chan], m_dest_swizzle[new_chan]);
+}
+
 void InstrWithVectorResult::update_indirect_addr(UNUSED PRegister old_reg, PRegister addr)
 {
    set_resource_offset(addr);

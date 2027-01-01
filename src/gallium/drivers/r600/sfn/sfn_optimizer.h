@@ -23,6 +23,13 @@ simplify_source_vectors(Shader& sh);
 bool
 optimize(Shader& shader);
 
+/* Without this, fetches of only one value all write it to the x channel, so
+ * that shaders with many of them may run out of registers with most of the
+ * other three channels unused. To be called once, before scheduling.
+ */
+void
+distribute_scalar_fetch_results(Shader& shader);
+
 } // namespace r600
 
 #endif // OPTIMIZER_H
