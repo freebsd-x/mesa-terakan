@@ -622,9 +622,15 @@ terakan_vk_FreeDescriptorSets(UNUSED VkDevice const device, VkDescriptorPool con
    struct terakan_vk_descriptor_pool * const pool =
       terakan_vk_descriptor_pool_from_handle(descriptorPool);
 
-   pool->sets_allocated -= descriptorSetCount;
+   uint32_t freed_count = 0;
 
    for (uint32_t array_set_index = 0; array_set_index < descriptorSetCount; ++array_set_index) {
+      /* "Each element of pDescriptorSets must either be a valid handle or VK_NULL_HANDLE". */
+      if (pDescriptorSets[array_set_index] == VK_NULL_HANDLE) {
+         continue;
+      }
+      ++freed_count;
+
       struct terakan_vk_descriptor_set * const set =
          terakan_vk_descriptor_set_from_handle(pDescriptorSets[array_set_index]);
 
@@ -652,7 +658,8 @@ terakan_vk_FreeDescriptorSets(UNUSED VkDevice const device, VkDescriptorPool con
       pool->freed_sets_head = set_index;
    }
 
-   pool->sets_freed += descriptorSetCount;
+   pool->sets_allocated -= freed_count;
+   pool->sets_freed += freed_count;
 
    return VK_SUCCESS;
 }
