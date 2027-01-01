@@ -132,6 +132,57 @@ terakan_shader_lower_layer_id_with_views_instr(nir_builder * const builder,
    return true;
 }
 
+/* The position of the sample is that of `gl_FragCoord`, which is at the sample in a shader with an
+ * invocation for each, in the pixel. `interpolateAtSample` is `interpolateAtOffset` with the location
+ * of the sample, which is taken from a driver push constant, as the sample count and the custom
+ * locations may be dynamic.
+ */
+static bool
+terakan_shader_lower_sample_locations_instr(nir_builder * const builder,
+                                            nir_intrinsic_instr * const intrinsic,
+                                            void * const callback_data)
+{
+   struct terakan_nir_lower_and_optimize_post_link_result * const result = callback_data;
+   nir_def * replacement;
+   builder->cursor = nir_before_instr(&intrinsic->instr);
+   switch (intrinsic->intrinsic) {
+   case nir_intrinsic_load_sample_pos:
+      replacement = nir_ffract(builder, nir_trim_vector(builder, nir_load_frag_coord(builder), 2));
+      break;
+   case nir_intrinsic_load_barycentric_at_sample: {
+      result->driver_push_constants_used |=
+         BITFIELD_BIT(TERAKAN_PUSH_CONSTANTS_DRIVER_INDEX_SAMPLE_LOCS);
+      BITSET_SET(result->sqk_usage.srvs, TERAKAN_SRV_RANGE_PUSH_CONSTANTS);
+      nir_def * const sample = nir_iand_imm(builder, intrinsic->src[0].ssa, 16 - 1);
+      /* Gradients are taken of the barycentrics at the offset, so the helpers need it too. */
+      nir_def * const locs = nir_load_buffer_resource_r600(
+         builder, 1, 32, nir_imm_zero(builder, 1, 32), nir_ishl_imm(builder, sample, 2),
+         .access = ACCESS_CAN_REORDER | ACCESS_INCLUDE_HELPERS,
+         .binding = TERAKAN_SRV_RANGE_PUSH_CONSTANTS,
+         .base = offsetof(struct terakan_push_constants_driver, sample_locs),
+         .format = PIPE_FORMAT_R32_UINT);
+      /* Custom locations may be different in each pixel of a quad. */
+      nir_def * const pixel = nir_iand_imm(
+         builder, nir_f2i32(builder, nir_trim_vector(builder, nir_load_frag_coord(builder), 2)), 1);
+      nir_def * const shift =
+         nir_iadd(builder, nir_ishl_imm(builder, nir_channel(builder, pixel, 0), 3),
+                  nir_ishl_imm(builder, nir_channel(builder, pixel, 1), 4));
+      nir_def * const four = nir_imm_int(builder, 4);
+      nir_def * const loc = nir_vec2(
+         builder, nir_ibitfield_extract(builder, locs, shift, four),
+         nir_ibitfield_extract(builder, locs, nir_iadd_imm(builder, shift, 4), four));
+      replacement = nir_load_barycentric_at_offset(
+         builder, 32, nir_fmul_imm(builder, nir_i2f32(builder, loc), 1.0 / 16.0),
+         .interp_mode = nir_intrinsic_interp_mode(intrinsic));
+      break;
+   }
+   default:
+      return false;
+   }
+   nir_def_replace(&intrinsic->def, replacement);
+   return true;
+}
+
 /* New version. */
 
 nir_shader *
@@ -496,6 +547,24 @@ terakan_nir_lower_and_optimize_post_link(
 
    struct terakan_nir_lower_and_optimize_post_link_result result = {};
 
+   if (nir->info.stage == MESA_SHADER_FRAGMENT) {
+      result.full_sample_shading = nir->info.fs.uses_sample_shading;
+      result.sample_shading = result.full_sample_shading || options->sample_shading;
+      if (result.sample_shading) {
+         nir->info.fs.uses_sample_shading = true;
+         /* All inputs are those of the sample, like `gl_FragCoord`. */
+         NIR_PASS(_, nir, nir_lower_sample_shading);
+         /* `gl_SampleMaskIn` is made of the number of the sample alone, which is right only if there
+          * are no invocations for several samples (R9xx may have them).
+          */
+         nir_shader_gather_info(nir, nir_shader_get_entrypoint(nir));
+         result.full_sample_shading |=
+            BITSET_TEST(nir->info.system_values_read, SYSTEM_VALUE_SAMPLE_MASK_IN);
+      }
+      NIR_PASS(_, nir, nir_shader_intrinsics_pass, terakan_shader_lower_sample_locations_instr,
+               nir_metadata_control_flow, &result);
+   }
+
    if (nir->info.stage != MESA_SHADER_COMPUTE) {
       /*
        * Input and output lowering that may depend on linkage.
@@ -686,6 +755,9 @@ terakan_shader_impl_apply_lower_and_optimize_post_link_result(
    shader->uav_usage = result->uav_usage;
 
    if (stage == MESA_SHADER_FRAGMENT) {
+      shader->fs.full_sample_shading = result->full_sample_shading;
+      /* Only the samples of the invocation are in `gl_SampleMaskIn`. */
+      shader_key->ps.apply_sample_id_mask = result->sample_shading;
       shader->fs.rtv_mapping = result->rtv_mapping;
       shader_key->ps.nr_cbufs = util_bitcount(
          terakan_shader_rtv_mapping_rtv_dsb_uncompacted_exports(shader->fs.rtv_mapping));

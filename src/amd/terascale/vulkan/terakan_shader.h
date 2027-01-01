@@ -452,6 +452,9 @@ struct terakan_shader_impl {
       uint32_t db_shader_control;
 
       struct terakan_shader_rtv_mapping rtv_mapping;
+
+      /* The shader itself needs an invocation for each sample, whatever `minSampleShading` is. */
+      bool full_sample_shading;
    } fs;
 
    struct r600_shader shader;
@@ -483,6 +486,11 @@ struct terakan_nir_lower_and_optimize_post_link_options {
 
    bool robust_buffer_access_2;
 
+   /* For a fragment shader, whether the pipeline asks for more than one invocation for a pixel, by
+    * `sampleShadingEnable` with `minSampleShading` above 0.
+    */
+   bool sample_shading;
+
    struct terakan_physical_device const * physical_device;
 };
 
@@ -496,6 +504,9 @@ struct terakan_nir_lower_and_optimize_post_link_result {
    struct terakan_shader_rtv_mapping rtv_mapping;
 
    struct terakan_shader_uav_usage uav_usage;
+
+   bool sample_shading;
+   bool full_sample_shading;
 };
 
 struct terakan_nir_lower_and_optimize_post_link_result terakan_nir_lower_and_optimize_post_link(

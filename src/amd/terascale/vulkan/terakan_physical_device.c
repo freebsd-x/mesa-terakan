@@ -414,7 +414,7 @@ terakan_physical_device_get_capabilities(
    /* TODO(Triang3l): tessellationShader. Before it, `TESShader::do_scan_instruction` in SFN has to
     * call `scan_output`, for clip and cull distances stored in parts or with a layer.
     */
-   /* TODO(Triang3l): sampleRateShading. */
+   features_out->sampleRateShading = true;
    features_out->dualSrcBlend = true;
    features_out->logicOp = true;
    features_out->multiDrawIndirect = true;
@@ -604,6 +604,10 @@ terakan_physical_device_get_capabilities(
    properties_out->maxComputeWorkGroupSize[2] = TERAKAN_LIMITS_HW_COMPUTE_GROUP_SIZE;
 
    properties_out->subPixelPrecisionBits = 8;
+   /* `interpolateAtOffset`: of a sample, there are 4 bits too. */
+   properties_out->minInterpolationOffset = -0.5f;
+   properties_out->maxInterpolationOffset = 0.5f - 0x1.0p-4f;
+   properties_out->subPixelInterpolationOffsetBits = 4;
    properties_out->subTexelPrecisionBits = 8;
    properties_out->mipmapPrecisionBits = 8;
 

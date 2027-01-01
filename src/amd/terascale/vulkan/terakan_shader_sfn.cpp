@@ -309,8 +309,9 @@ terakan_shader_impl_compile(terakan_shader_impl * const shader, terakan_device *
             S_0286CC_POSITION_ENA(1) |
             S_0286CC_POSITION_CENTROID(position_input->interpolate_location ==
                                        R600_INTERP_LOC_CENTROID) |
-            S_0286CC_POSITION_SAMPLE(position_input->interpolate_location ==
-                                     R600_INTERP_LOC_SAMPLE) |
+            S_0286CC_POSITION_SAMPLE(nir->info.fs.uses_sample_shading ||
+                                     position_input->interpolate_location ==
+                                        R600_INTERP_LOC_SAMPLE) |
             S_0286CC_POSITION_ADDR(position_input->gpr);
       }
       shader->static_state.stage.ps.spi_ps_in_control[1] = 0;

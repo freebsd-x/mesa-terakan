@@ -1016,6 +1016,16 @@ terakan_app_config_draw_apply_pa_sc_aa_config_sample_locs(
          S_028BE0_MSAA_EXPOSED_SAMPLES(sample_count_log2),
       sample_locs);
 
+   /* For `interpolateAtSample`. The locations are in [sample][pixel of the quad] order. */
+   for (unsigned sample_index = 0; sample_index < 1u << sample_count_log2; ++sample_index) {
+      uint32_t locs = 0;
+      for (unsigned pixel_index = 0; pixel_index < 4; ++pixel_index) {
+         locs |= (uint32_t)sample_locs[4 * sample_index + pixel_index] << (8 * pixel_index);
+      }
+      terakan_push_constants_set_driver_sample_locs(&command_writer->push_constants_state,
+                                                    sample_index, locs);
+   }
+
    /* Update other entries that depend on the sample count.
     * This entry can be made pending even when the sample locations are modified without changing
     * the sample count, but that's expected to be done rarely, and mainly roughly at render pass
@@ -1146,7 +1156,14 @@ terakan_app_config_draw_apply_sq_pgm_fragment(
    struct terakan_shader_rtv_mapping const rtv_mapping =
       fs != NULL ? fs->fs.rtv_mapping : (struct terakan_shader_rtv_mapping){};
 
-   /* TODO(Triang3l): Update `ps_iter_full_sample_shading`. */
+   bool const ps_iter_full_sample_shading = fs != NULL && fs->fs.full_sample_shading;
+   TERAKAN_APP_CONFIG_DRAW_ASSERT_MAY_DEPEND_ON(DB_EQAA, SQ_PGM_FRAGMENT);
+   if (config->db_eqaa_.from_apply_sq_pgm_fragment.ps_iter_full_sample_shading !=
+       ps_iter_full_sample_shading) {
+      config->db_eqaa_.from_apply_sq_pgm_fragment.ps_iter_full_sample_shading =
+         ps_iter_full_sample_shading;
+      terakan_app_config_draw_set_pending(config, TERAKAN_APP_CONFIG_DRAW_ENTRY_DB_EQAA);
+   }
 
    TERAKAN_APP_CONFIG_DRAW_ASSERT_MAY_DEPEND_ON(CB_COLOR_RTV_AND_BLEND_CONTROL, SQ_PGM_FRAGMENT);
    if (!terakan_shader_rtv_mapping_equal(

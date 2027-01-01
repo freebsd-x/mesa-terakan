@@ -1144,6 +1144,9 @@ terakan_vk_pipeline_graphics_create(struct terakan_device * const device,
          /* TODO(Triang3l): `VK_EXT_pipeline_robustness`. */
          .robust_buffer_access_2 = device->vk.enabled_features.robustBufferAccess2,
 
+         .sample_shading =
+            pipeline->fragment_shading.db_eqaa_ps_iter_max_invocation_samples_log2 >= 0,
+
          .physical_device = physical_device,
       };
 

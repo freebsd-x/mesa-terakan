@@ -43,6 +43,8 @@ enum terakan_push_constants_driver_index {
 
    TERAKAN_PUSH_CONSTANTS_DRIVER_INDEX_DRAW_ID,
 
+   TERAKAN_PUSH_CONSTANTS_DRIVER_INDEX_SAMPLE_LOCS,
+
    TERAKAN_PUSH_CONSTANTS_DRIVER_INDEX_COUNT,
 };
 
@@ -58,6 +60,11 @@ struct terakan_push_constants_driver {
    uint32_t buffer_uav_alignment_offset[TERAKAN_COLOR_HW_RTV_AND_UAV_COUNT];
 
    uint32_t draw_id;
+
+   /* For each sample, a byte for each pixel of the quad (X0Y0, X1Y0, X0Y1, X1Y1 from the lowest bits),
+    * with X in its bits 3:0 and Y in its bits 7:4, signed, in 1/16 of a pixel from the center.
+    */
+   uint32_t sample_locs[16];
 };
 
 /* Aligned to vec4 to avoid placing vectors in different kcache lines more likely to be accessed in
@@ -145,6 +152,16 @@ terakan_push_constants_set_driver_buffer_uav_alignment_offset(
    return terakan_push_constants_set_driver_u32_(
       state, TERAKAN_PUSH_CONSTANTS_DRIVER_INDEX_BUFFER_UAV_ALIGNMENT_OFFSET,
       &state->driver_constants_.buffer_uav_alignment_offset[uav_index], value);
+}
+
+static inline void
+terakan_push_constants_set_driver_sample_locs(struct terakan_push_constants_state * const state,
+                                              unsigned const sample_index, uint32_t const value)
+{
+   assert(sample_index < ARRAY_SIZE(state->driver_constants_.sample_locs));
+   terakan_push_constants_set_driver_u32_(state, TERAKAN_PUSH_CONSTANTS_DRIVER_INDEX_SAMPLE_LOCS,
+                                          &state->driver_constants_.sample_locs[sample_index],
+                                          value);
 }
 
 void terakan_push_constants_set_app_constants(struct terakan_push_constants_state * state,
