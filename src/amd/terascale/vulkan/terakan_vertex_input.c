@@ -787,6 +787,8 @@ terakan_vertex_input_create_fs_code(struct terakan_vertex_input_fs_layout const 
                } else {
                   new_indexing->instance_division_info =
                      util_compute_fast_udiv_info(attribute_divisor, 32, 32);
+                  new_indexing->alu_ops_remaining |= BITFIELD_BIT(
+                     TERAKAN_VERTEX_INPUT_INDEXING_ALU_OP_INSTANCE_DIVISION_MULTIPLY_HIGH);
                   if (new_indexing->instance_division_info.pre_shift != 0) {
                      new_indexing->alu_ops_remaining |= BITFIELD_BIT(
                         TERAKAN_VERTEX_INPUT_INDEXING_ALU_OP_INSTANCE_DIVISION_PRE_SHIFT);
@@ -1011,6 +1013,7 @@ terakan_vertex_input_create_fs_code(struct terakan_vertex_input_fs_layout const 
                group_indexings[component_index] = indexing_index;
                unscheduled_sorted_indexings_unpinned_where_next_is_pre_multiply &=
                   ~BITFIELD_BIT(sorted_indexing_index);
+               break;
             }
             if (group_indexings[component_index] != UINT8_MAX) {
                continue;
@@ -1039,6 +1042,7 @@ terakan_vertex_input_create_fs_code(struct terakan_vertex_input_fs_layout const 
                group_indexings[component_index] = indexing_index;
                unscheduled_sorted_indexings_unpinned_where_next_is_in_final_chain &=
                   ~BITFIELD_BIT(sorted_indexing_index);
+               break;
             }
          }
 
@@ -1068,6 +1072,7 @@ terakan_vertex_input_create_fs_code(struct terakan_vertex_input_fs_layout const 
                group_indexings[4] = indexing_index;
                unscheduled_sorted_indexings_unpinned_where_next_is_pre_multiply &=
                   ~BITFIELD_BIT(sorted_indexing_index);
+               break;
             }
             if (group_indexings[4] == UINT8_MAX) {
                u_foreach_bit (sorted_indexing_index,
@@ -1083,6 +1088,7 @@ terakan_vertex_input_create_fs_code(struct terakan_vertex_input_fs_layout const 
                   group_indexings[4] = indexing_index;
                   unscheduled_sorted_indexings_unpinned_where_next_is_in_final_chain &=
                      ~BITFIELD_BIT(sorted_indexing_index);
+                  break;
                }
             }
          }
