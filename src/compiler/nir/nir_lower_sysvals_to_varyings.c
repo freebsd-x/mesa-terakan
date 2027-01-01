@@ -81,6 +81,9 @@ lower_sysvals_intrin(nir_builder *b, nir_intrinsic_instr *intrin, void * data)
                               nir_imm_int(b, 0),
                               .dest_type = nir_type,
                               .io_semantics.location = slot);
+         /* Inputs are 32-bit, while the system value's users take a 1-bit boolean. */
+         if (glsl_type_is_boolean(type) && intrin->def.bit_size == 1)
+            def = nir_b2b1(b, def);
       }
 
       nir_def_replace(&intrin->def, def);
