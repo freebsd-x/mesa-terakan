@@ -411,11 +411,15 @@ terakan_physical_device_get_capabilities(
    features_out->imageCubeArray = true;
    features_out->independentBlend = true;
    /* TODO(Triang3l): geometryShader. */
-   /* TODO(Triang3l): tessellationShader. */
+   /* TODO(Triang3l): tessellationShader. Before it, `TESShader::do_scan_instruction` in SFN has to
+    * call `scan_output`, for clip and cull distances stored in parts or with a layer.
+    */
    /* TODO(Triang3l): sampleRateShading. */
    features_out->dualSrcBlend = true;
    features_out->logicOp = true;
-   features_out->multiDrawIndirect = true;
+   /* TODO: multiDrawIndirect, which works, but not before draws with 0 instances are skipped (see
+    * `terakan_vk_draw_indirect`): programs that use it often hide what they cull that way.
+    */
    features_out->drawIndirectFirstInstance = true;
    features_out->depthClamp = true;
    features_out->depthBiasClamp = true;
@@ -607,7 +611,8 @@ terakan_physical_device_get_capabilities(
 
    properties_out->maxDrawIndexedIndexValue = UINT32_MAX;
 
-   properties_out->maxDrawIndirectCount = UINT32_MAX;
+   /* `UINT32_MAX` with multiDrawIndirect. */
+   properties_out->maxDrawIndirectCount = 1;
 
    properties_out->maxSamplerLodBias = 0x1.0p5f - 0x1.0p-8f;
    properties_out->maxSamplerAnisotropy = 0x1.0p4f;
