@@ -61,9 +61,10 @@ terakan_sync_completion_signal(struct vk_device * const device_base,
       container_of(sync_base, struct terakan_sync_completion, vk);
 
    mtx_lock(&device->completion_mutex);
-   assert(value < sync->pending_value);
    assert(value > sync->current_value);
-   p_atomic_set(&sync->pending_value, value);
+   /* A signal that the queue is still to do is of a greater value, and stays pending. */
+   assert(value < sync->pending_value || sync->pending_value == sync->current_value);
+   p_atomic_set(&sync->pending_value, MAX2(sync->pending_value, value));
    p_atomic_set(&sync->current_value, value);
    mtx_unlock(&device->completion_mutex);
    cnd_broadcast(&device->completion_condition);
