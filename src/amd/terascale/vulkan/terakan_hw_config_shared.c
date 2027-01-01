@@ -311,7 +311,8 @@ terakan_hw_config_shared_compute_emit_sq_thread_stack_resource_mgmt(
    *packet++ = TERAKAN_CONFIG_REG_OFFSET(R_008C18_SQ_THREAD_RESOURCE_MGMT_1);
    /* Thread resource management. */
    *packet++ = 0;
-   *packet++ = S_008C1C_NUM_LS_THREADS(chip_info->sq_max_threads_shr3 << 3);
+   /* As many as in R600g on all R8xx chips, though there are more on most of them. */
+   *packet++ = S_008C1C_NUM_LS_THREADS(MIN2(chip_info->sq_max_threads_shr3 << 3, 128));
    /* Stack resource management. */
    *packet++ = 0;
    *packet++ = 0;
