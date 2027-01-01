@@ -238,9 +238,88 @@ terakan_vk_CmdDrawIndexed(VkCommandBuffer const commandBuffer, uint32_t const in
  *   `gl_InstanceIndex`.
  * Everything is in one emission, so that no register write of the usual kind comes in between.
  *
- * TODO: A draw whose instance count is 0 draws one instance (the hardware takes 0 for 1); it has to
- * be skipped on the device. Until then indirect drawing is not complete.
+ * The hardware takes an instance count of 0 for 1, so the draw is made to depend on the count, with
+ * the predication that is there for occlusion queries: it compares, for every render backend, a
+ * sample counter from before with one from after, and skips the draw if none has changed. Here the
+ * count is the first backend's counter from after, and all others are 0.
  */
+#define TERAKAN_DRAW_PREDICATE_BACKENDS 8
+#define TERAKAN_DRAW_PREDICATE_DWORDS (4 * TERAKAN_DRAW_PREDICATE_BACKENDS)
+/* In the upper half of a counter: that it has been written. */
+#define TERAKAN_DRAW_PREDICATE_WRITTEN (UINT32_C(1) << 31)
+#define TERAKAN_DRAW_PREDICATE_PACKETS_DWORDS (5 + 6 + 6 + 2 + 3)
+#define TERAKAN_DRAW_PREDICATE_PACKETS_RELOCATIONS (1 + 2 + 2 + 1)
+
+static uint32_t *
+terakan_vk_draw_indirect_write_copy_dw(struct terakan_gfx_command_writer * const command_writer,
+                                       uint32_t * packet, uint32_t const src_bo_reference,
+                                       uint64_t const src_va, uint32_t const dst_bo_reference,
+                                       uint64_t const dst_va)
+{
+   *packet++ = PKT3(PKT3_COPY_DW, 5 - 1, 0);
+   *packet++ = TERAKAN_COPY_DW_SRC_IS_MEM | TERAKAN_COPY_DW_DST_IS_MEM;
+   uint32_t const * const packet_src = packet;
+   *packet++ = (uint32_t)src_va;
+   *packet++ = (src_va >> 32) & 0xFF;
+   uint32_t const * const packet_dst = packet;
+   *packet++ = (uint32_t)dst_va;
+   *packet++ = (dst_va >> 32) & 0xFF;
+   /* TODO: The patch identifiers of WDDM for this packet are not known. */
+   terakan_gfx_command_writer_add_relocation_for_40_bits(
+      command_writer, &packet, packet_src, packet_src + 1, TERASCALE_WDDM_PATCH_IDS_40_BIT_LO(0),
+      TERASCALE_WDDM_PATCH_IDS_40_BIT_HI(0), src_bo_reference);
+   terakan_gfx_command_writer_add_relocation_for_40_bits(
+      command_writer, &packet, packet_dst, packet_dst + 1, TERASCALE_WDDM_PATCH_IDS_40_BIT_LO(0),
+      TERASCALE_WDDM_PATCH_IDS_40_BIT_HI(0), dst_bo_reference);
+   return packet;
+}
+
+/* Draws with the predicate bit in their packet header are skipped after this if the dword at
+ * `count_va` is 0. `predicate_va` is that of `TERAKAN_DRAW_PREDICATE_DWORDS`.
+ */
+static uint32_t *
+terakan_vk_draw_indirect_write_predicate(struct terakan_gfx_command_writer * const command_writer,
+                                         uint32_t * packet, uint32_t const count_bo_reference,
+                                         uint64_t const count_va,
+                                         uint32_t const predicate_bo_reference,
+                                         uint64_t const predicate_va)
+{
+   uint64_t const after_va = predicate_va + sizeof(uint64_t);
+
+   /* Not written yet: the command buffer may have been executed before, with another count. */
+   *packet++ = PKT3(PKT3_MEM_WRITE, 4 - 1, 0);
+   uint32_t const * const packet_after = packet;
+   *packet++ = (uint32_t)after_va;
+   *packet++ = ((after_va >> 32) & 0xFF) | MEM_WRITE_CONFIRM;
+   *packet++ = 0;
+   *packet++ = 0;
+   terakan_gfx_command_writer_add_relocation_for_40_bits(
+      command_writer, &packet, packet_after, packet_after + 1,
+      TERASCALE_WDDM_PATCH_IDS_40_BIT_LO(0), TERASCALE_WDDM_PATCH_IDS_40_BIT_HI(0),
+      predicate_bo_reference);
+
+   /* The count, and then, from the counter from before, that it's there. */
+   packet = terakan_vk_draw_indirect_write_copy_dw(command_writer, packet, count_bo_reference,
+                                                   count_va, predicate_bo_reference, after_va);
+   packet = terakan_vk_draw_indirect_write_copy_dw(
+      command_writer, packet, predicate_bo_reference, predicate_va + sizeof(uint32_t),
+      predicate_bo_reference, after_va + sizeof(uint32_t));
+
+   *packet++ = PKT3(PKT3_PFP_SYNC_ME, 0, 0);
+   *packet++ = 0;
+
+   *packet++ = PKT3(PKT3_SET_PREDICATION, 2 - 1, 0);
+   uint32_t const * const packet_predicate = packet;
+   *packet++ = (uint32_t)predicate_va;
+   *packet++ = ((predicate_va >> 32) & 0xFF) | PRED_OP(PREDICATION_OP_ZPASS) |
+               PREDICATION_HINT_WAIT | PREDICATION_DRAW_VISIBLE;
+   terakan_gfx_command_writer_add_relocation_for_40_bits(
+      command_writer, &packet, packet_predicate, packet_predicate + 1,
+      TERASCALE_WDDM_PATCH_IDS_40_BIT_LO(0), TERASCALE_WDDM_PATCH_IDS_40_BIT_HI(0),
+      predicate_bo_reference);
+   return packet;
+}
+
 static void
 terakan_vk_draw_indirect(VkCommandBuffer const commandBuffer, VkBuffer const bufferHandle,
                          VkDeviceSize const offset, uint32_t const draw_count,
@@ -287,10 +366,24 @@ terakan_vk_draw_indirect(VkCommandBuffer const commandBuffer, VkBuffer const buf
          bool const copy_base_instance = terakan_resinfo_constants_get_base_instance_destination(
             &command_writer->resinfo_constants_state, &base_instance_bo, &base_instance_va);
 
+         struct terakan_bo const * predicate_bo = NULL;
+         uint64_t predicate_va = 0;
+         uint32_t * const predicate = terakan_push_buffer_allocate(
+            &command_buffer->core, sizeof(uint32_t) * TERAKAN_DRAW_PREDICATE_DWORDS, 16,
+            &predicate_bo, &predicate_va);
+         if (unlikely(predicate == NULL)) {
+            return;
+         }
+         for (unsigned i = 0; i < TERAKAN_DRAW_PREDICATE_DWORDS; i += 2) {
+            predicate[i] = 0;
+            predicate[i + 1] = TERAKAN_DRAW_PREDICATE_WRITTEN;
+         }
+
          uint32_t * packet = terakan_gfx_command_writer_emit_with_bo(
             command_writer, TERAKAN_GFX_COMMAND_WRITER_EMIT_CONTENTS_DRAW,
-            6 + (copy_base_instance ? 6 + 5 : 0) + 4 + 3, copy_base_instance ? 2 : 1, 0,
-            copy_base_instance ? 4 : 2);
+            6 + (copy_base_instance ? 6 + 5 : 0) + TERAKAN_DRAW_PREDICATE_PACKETS_DWORDS + 4 + 3,
+            copy_base_instance ? 3 : 2, 0,
+            (copy_base_instance ? 4 : 2) + TERAKAN_DRAW_PREDICATE_PACKETS_RELOCATIONS);
          if (unlikely(packet == NULL)) {
             return;
          }
@@ -316,24 +409,12 @@ terakan_vk_draw_indirect(VkCommandBuffer const commandBuffer, VkBuffer const buf
          if (copy_base_instance) {
             /* First instance: the last dword. */
             uint64_t const first_instance_va = parameters_va + sizeof(uint32_t) * (indexed ? 4 : 3);
-            *packet++ = PKT3(PKT3_COPY_DW, 5 - 1, 0);
-            *packet++ = TERAKAN_COPY_DW_SRC_IS_MEM | TERAKAN_COPY_DW_DST_IS_MEM;
-            uint32_t const * const packet_src = packet;
-            *packet++ = (uint32_t)first_instance_va;
-            *packet++ = (first_instance_va >> 32) & 0xFF;
-            uint32_t const * const packet_dst = packet;
-            *packet++ = (uint32_t)base_instance_va;
-            *packet++ = (base_instance_va >> 32) & 0xFF;
-            terakan_gfx_command_writer_add_relocation_for_40_bits(
-               command_writer, &packet, packet_src, packet_src + 1,
-               TERASCALE_WDDM_PATCH_IDS_40_BIT_LO(0), TERASCALE_WDDM_PATCH_IDS_40_BIT_HI(0),
-               parameters_bo_reference);
-            terakan_gfx_command_writer_add_relocation_for_40_bits(
-               command_writer, &packet, packet_dst, packet_dst + 1,
-               TERASCALE_WDDM_PATCH_IDS_40_BIT_LO(0), TERASCALE_WDDM_PATCH_IDS_40_BIT_HI(0),
+            packet = terakan_vk_draw_indirect_write_copy_dw(
+               command_writer, packet, parameters_bo_reference, first_instance_va,
                terakan_bo_reference_writer_add_reference(&command_writer->base.bo_reference_writer,
                                                          base_instance_bo, false, true,
-                                                         TERAKAN_BO_PRIORITY_UNIFORM_BUFFER));
+                                                         TERAKAN_BO_PRIORITY_UNIFORM_BUFFER),
+               base_instance_va);
             /* The shader fetches the constants as a resource: what its caches hold of them is from
              * before the copy.
              */
@@ -347,6 +428,13 @@ terakan_vk_draw_indirect(VkCommandBuffer const commandBuffer, VkBuffer const buf
             *packet++ = TERAKAN_BARRIER_SURFACE_SYNC_POLL_INTERVAL;
          }
 
+         packet = terakan_vk_draw_indirect_write_predicate(
+            command_writer, packet, parameters_bo_reference, parameters_va + sizeof(uint32_t),
+            terakan_bo_reference_writer_add_reference(&command_writer->base.bo_reference_writer,
+                                                      predicate_bo, true, true,
+                                                      TERAKAN_BO_PRIORITY_DRAW_INDIRECT),
+            predicate_va);
+
          *packet++ = PKT3(EG_PKT3_SET_BASE, 3 - 1, 0);
          *packet++ = EG_DRAW_INDEX_INDIRECT_PATCH_TABLE_BASE;
          uint32_t const * const packet_base = packet;
@@ -357,7 +445,7 @@ terakan_vk_draw_indirect(VkCommandBuffer const commandBuffer, VkBuffer const buf
             TERASCALE_WDDM_PATCH_IDS_40_BIT_LO(0), TERASCALE_WDDM_PATCH_IDS_40_BIT_HI(0),
             parameters_bo_reference);
 
-         *packet++ = PKT3(indexed ? EG_PKT3_DRAW_INDEX_INDIRECT : EG_PKT3_DRAW_INDIRECT, 2 - 1, 0);
+         *packet++ = PKT3(indexed ? EG_PKT3_DRAW_INDEX_INDIRECT : EG_PKT3_DRAW_INDIRECT, 2 - 1, 1);
          *packet++ = (uint32_t)(parameters_va - base_va);
          *packet++ = S_0287F0_SOURCE_SELECT(indexed ? V_0287F0_DI_SRC_SEL_DMA
                                                     : V_0287F0_DI_SRC_SEL_AUTO_INDEX);
