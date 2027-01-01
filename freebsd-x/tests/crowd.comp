@@ -1,0 +1,8 @@
+#version 450
+// Each of the groups writes 100 + its index at its index.
+layout(local_size_x = 1) in;
+layout(set = 0, binding = 0) writeonly buffer Out { uint v[]; } out_;
+void main() {
+   const uint index = gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x;
+   out_.v[index] = 100u + index;
+}
