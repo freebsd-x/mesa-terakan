@@ -380,9 +380,22 @@ terakan_vk_state_dynamic_apply_vi(struct terakan_vk_command_buffer * const comma
    u_foreach_bit (attribute_index, attributes_unbound) {
       terakan_app_config_draw_set_sq_pgm_fetch_dynamic_attribute_unbound(config, attribute_index);
    }
+
+   /* `vkCmdSetVertexInputEXT` sets the strides too. Those in the dynamic state are the latest ones,
+    * also if `vkCmdBindVertexBuffers2` was called after it.
+    */
+   bool const use_2048_stride_as_1024 = terakan_vk_state_vertex_input_uses_2048_stride_as_1024(
+      terakan_gfx_command_writer_physical_device(command_buffer->core.command_writer.gfx));
+   u_foreach_bit (binding_index, vertex_input_state->bindings_valid &
+                                    BITFIELD_MASK(TERAKAN_VK_STATE_MAX_VERTEX_BINDINGS)) {
+      terakan_app_config_draw_set_sq_pgm_and_resource_fetch_stride(
+         config, binding_index,
+         command_buffer->vk.dynamic_graphics_state.vi_binding_strides[binding_index],
+         use_2048_stride_as_1024);
+   }
 }
 
-/* `MESA_VK_DYNAMIC_VI_BINDING_STRIDES` is deliberately not handled due to the complex interactions
+/* `MESA_VK_DYNAMIC_VI_BINDING_STRIDES` alone is deliberately not handled due to the complex interactions
  * with `MESA_VK_DYNAMIC_VI_BINDINGS_VALID`, setting the strides in `terakan_app_config_draw`
  * directly from `vkCmdBindPipeline` or `vkCmdBindVertexBuffers2` instead.
  */
