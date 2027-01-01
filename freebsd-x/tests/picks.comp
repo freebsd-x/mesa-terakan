@@ -1,7 +1,8 @@
 #version 450
 /* Takes one of each array by a number that isn't constant (the shader...ArrayDynamicIndexing
- * features): HOW 0 is a push constant, 1 a loop's counter, 2 a number from a buffer, plus one that
- * is computed. 16 numbers go out for each. */
+ * features). HOW: 0 is a push constant, 1 a loop's counter, 2 a number from a buffer, computed with,
+ * 3 another number for each kind, 4 the same in a loop, with one from before it and a branch that is
+ * never taken. 16 numbers go out for each. */
 layout(local_size_x = 1) in;
 layout(constant_id = 0) const int HOW = 0;
 layout(push_constant) uniform Push { int which; } push;
@@ -14,26 +15,40 @@ layout(set = 0, binding = 5) uniform texture2D plain[4];
 layout(set = 0, binding = 6) uniform sampler samplers[4];
 layout(set = 0, binding = 7) uniform Where { ivec4 at; } where;
 void say(int at, uint number) { imageStore(seen, ivec2(at, 0), uvec4(number)); }
-void take(int i, int out_at) {
-   say(out_at + 0, uint(textureLod(pictures[i], vec2(0.5), 0.0).x * 255.0 + 0.5));
-   say(out_at + 1, uint(texelFetch(pictures[i], ivec2(0), 0).y * 255.0 + 0.5));
-   say(out_at + 2, uint(textureSize(pictures[i], 0).x));
-   say(out_at + 3, numbers[i].v.x);
-   say(out_at + 4, numbers[i].v.w);
-   say(out_at + 5, stores[i].a);
-   say(out_at + 6, uint(stores[i].rest.length()));
+/* i is for the storage buffers, j for the storage images, k for the rest. They take turns, as only
+ * two indices at a time fit in the hardware. */
+void take(int i, int j, int k) {
+   int b = i * 16, c = j * 16, d = k * 16;
+   say(d + 0, uint(textureLod(pictures[k], vec2(0.5), 0.0).x * 255.0 + 0.5));
+   say(b + 5, stores[i].a);
+   say(d + 1, uint(texelFetch(pictures[k], ivec2(0), 0).y * 255.0 + 0.5));
+   say(d + 2, uint(textureSize(pictures[k], 0).x));
+   say(d + 3, numbers[k].v.x);
+   say(d + 4, numbers[k].v.w);
+   say(b + 6, uint(stores[i].rest.length()));
    stores[i].b = 1000u + uint(i);
-   say(out_at + 7, atomicAdd(stores[i].rest[0], 5u));
-   say(out_at + 8, imageLoad(images[i], ivec2(0)).x);
-   imageStore(images[i], ivec2(1, 0), uvec4(2000u + uint(i)));
-   say(out_at + 9, imageAtomicAdd(images[i], ivec2(2, 0), 7u));
-   say(out_at + 10, uint(imageSize(images[i]).x));
+   say(c + 8, imageLoad(images[j], ivec2(0)).x);
+   say(b + 7, atomicAdd(stores[i].rest[0], 5u));
+   imageStore(images[j], ivec2(1, 0), uvec4(2000u + uint(j)));
    /* One picture with each sampler: what is beside it tells them apart. */
-   say(out_at + 11, uint(textureLod(sampler2D(plain[3 - i], samplers[i]), vec2(-0.25, 0.5), 0.0).w * 255.0 + 0.5));
-   say(out_at + 12, uint(textureLod(sampler2D(plain[3 - i], samplers[i]), vec2(0.5), 0.0).x * 255.0 + 0.5));
+   say(d + 11, uint(textureLod(sampler2D(plain[3 - k], samplers[k]), vec2(-0.25, 0.5), 0.0).w * 255.0 + 0.5));
+   say(c + 9, imageAtomicAdd(images[j], ivec2(2, 0), 7u));
+   say(c + 10, uint(imageSize(images[j]).x));
+   say(d + 12, uint(textureLod(sampler2D(plain[3 - k], samplers[k]), vec2(0.5), 0.0).x * 255.0 + 0.5));
 }
 void main() {
-   if (HOW == 0) take(push.which, push.which * 16);
-   else if (HOW == 1) for (int i = 0; i < 4; ++i) take(i, i * 16);
-   else { int i = where.at[push.which] ^ 3; take(i, i * 16); }
+   if (HOW == 0) take(push.which, push.which, push.which);
+   else if (HOW == 1) for (int i = 0; i < 4; ++i) take(i, i, i);
+   else if (HOW == 2) { int i = where.at[push.which] ^ 3; take(i, i, i); }
+   else if (HOW == 3) take(where.at[push.which] ^ 3, where.at[push.which], push.which);
+   else {
+      int before = where.at[0];
+      uint sum = uint(textureLod(pictures[before], vec2(0.5), 0.0).x * 255.0 + 0.5);
+      for (int w = 0; w < 4; ++w) {
+         say(w * 16 + 13, sum + uint(textureLod(pictures[before], vec2(0.5), 0.0).y * 255.0 + 0.5));
+         int i = where.at[w] ^ 3;
+         if (where.at[w] == 77) say(w * 16 + 14, stores[i].a + imageLoad(images[where.at[w]], ivec2(0)).x);
+         take(i, where.at[w], w);
+      }
+   }
 }

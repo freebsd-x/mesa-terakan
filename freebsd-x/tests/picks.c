@@ -140,9 +140,9 @@ int main(void)
    MUST(vkCreateCommandPool(device, &cpci, NULL, &commands));
 
    int failed = 0;
-   static char const * const hows[3] = {"by a push constant", "by a loop's counter", "by a number from a buffer"};
+   static char const * const hows[5] = {"by a push constant", "by a loop's counter", "by a number from a buffer", "by three numbers at once", "by three numbers in a loop"};
    static int const at[4] = {1, 3, 0, 2};
-   for (int32_t how = 0; how < 3; ++how) {
+   for (int32_t how = 0; how < 5; ++how) {
       memset(bytes, 77, SIZE);
       for (int i = 0; i < 4; ++i) {
          for (int k = 0; k < (4 + i) * 4 * 4; ++k) bytes[PICTURES + STEP * i + k] = picture(i, k / 4 % (4 + i), k % 4);
@@ -173,7 +173,7 @@ int main(void)
       wait_for_all(cb);
       vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
       vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, &set, 0, NULL);
-      for (int32_t which = 0; which < (how == 1 ? 1 : 4); ++which) {
+      for (int32_t which = 0; which < (how == 1 || how == 4 ? 1 : 4); ++which) {
          vkCmdPushConstants(cb, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, 4, &which);
          vkCmdDispatch(cb, 1, 1, 1);
          wait_for_all(cb);
@@ -199,7 +199,9 @@ int main(void)
       int wrong = 0;
       for (int i = 0; i < 4; ++i) {
          int const p = 3 - i;
-         uint32_t got[ASKED + 4];
+         uint32_t got[ASKED + 4], again;
+         memcpy(&again, bytes + SEEN + (i * EACH + 13) * 4, 4);
+         if (how == 4 && again != 11 + 21) { ++wrong; printf("      one from before the loop, time %d: %u, not %u\n", i, again, 11 + 21); }
          memcpy(got, bytes + SEEN + i * EACH * 4, ASKED * 4);
          memcpy(&got[ASKED], bytes + STORES + STEP * i + 4, 8);
          memcpy(&got[ASKED + 2], bytes + IMAGES_AFTER + STEP * i + 4, 8);
