@@ -1,0 +1,5 @@
+#version 450
+layout(set=0,binding=0) buffer B0{uint u[];} b0; layout(set=0,binding=1) buffer B1{float f[];} b1;
+layout(set=0,binding=2) uniform sampler2D t2; layout(set=0,binding=3) uniform sampler2DArray t2a; layout(set=0,binding=4) uniform sampler3D t3; layout(set=0,binding=5) uniform samplerCube tc; layout(set=0,binding=6) uniform samplerCubeArray tca; layout(set=0,binding=7) uniform sampler2DShadow ts; layout(set=0,binding=8) uniform sampler2DArrayShadow tsa; layout(set=0,binding=9) uniform samplerCubeShadow tcs; layout(set=0,binding=10) uniform sampler1D t1; layout(set=0,binding=11) uniform usampler2D tu;
+layout(set=0,binding=14) uniform U{vec4 v[16]; mat4 m;} un; layout(push_constant) uniform P{ivec4 i; vec4 f;} pc;
+layout(set=0,binding=19) uniform sampler2D arr[3];layout(location=0) in vec4 v;layout(location=1) centroid in vec4 vc;layout(location=2) flat in ivec4 vf;layout(location=3) noperspective in vec4 vn;layout(location=0) out vec4 c;void main(){c=gl_FragCoord+vec4(gl_PointCoord,gl_FrontFacing?1:0,gl_HelperInvocation?1:0)+vec4(gl_SampleMaskIn[0]);}

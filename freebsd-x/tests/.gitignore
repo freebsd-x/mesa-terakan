@@ -15,3 +15,7 @@ images
 many
 *.core
 gl
+samples
+gather
+shared
+inputs

@@ -1,0 +1,28 @@
+#version 450
+/* Workgroup shared memory (each invocation reads what another wrote), frexp, and packing. */
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0) buffer Out { uint words[]; } o;
+shared uint cells[1024];
+shared vec4 wide[64];
+shared uint sum, most;
+void main() {
+   uint i = gl_LocalInvocationIndex, g = gl_WorkGroupID.x;
+   if (i == 0u) { sum = 0u; most = 0u; }
+   memoryBarrierShared(); barrier();
+   for (uint k = 0u; k < 16u; ++k) cells[i * 16u + k] = g * 10000u + i * 16u + k;
+   wide[i] = vec4(i, i + 100u, i + 200u, g);
+   atomicAdd(sum, i + 1u);
+   atomicMax(most, (i * 37u) & 63u);
+   memoryBarrierShared(); barrier();
+   uint other = 63u - i, at = (g * 64u + i) * 8u;
+   o.words[at + 0u] = cells[other * 16u + (i & 15u)];
+   o.words[at + 1u] = uint(wide[other].x + wide[other].y + wide[other].z + wide[other].w);
+   o.words[at + 2u] = sum;
+   o.words[at + 3u] = most;
+   int e;
+   float f = frexp(float(i + 1u) * 0.75, e);
+   o.words[at + 4u] = floatBitsToUint(f);
+   o.words[at + 5u] = uint(e);
+   o.words[at + 6u] = packHalf2x16(vec2(float(i) * 0.5, -float(g + 1u)));
+   o.words[at + 7u] = packUnorm4x8(vec4(float(i) / 255.0, 1.0, 0.0, float(g) / 255.0));
+}

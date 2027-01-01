@@ -1,0 +1,2 @@
+#version 450
+layout(location=0) out vec4 v;layout(location=1) centroid out vec4 vc;layout(location=2) flat out ivec4 vf;layout(location=3) noperspective out vec4 vn;void main(){v=vec4(gl_VertexIndex,gl_InstanceIndex,1,2);vc=v;vf=ivec4(v);vn=v;gl_Position=v;gl_PointSize=1.;}

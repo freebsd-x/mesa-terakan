@@ -1,0 +1,2 @@
+#version 450
+layout(set=0,binding=2) uniform sampler2DMS s;layout(set=0,binding=3) uniform sampler2DMSArray a;layout(location=0) in vec4 v;layout(location=0) out vec4 c;void main(){c=texelFetch(s,ivec2(v.xy),int(v.z))+texelFetch(a,ivec3(v.xyz),1)+vec4(textureSize(s),textureSize(a).z,textureSamples(s));}
