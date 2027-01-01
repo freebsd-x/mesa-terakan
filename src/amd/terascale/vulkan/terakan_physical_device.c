@@ -1158,7 +1158,9 @@ terakan_physical_device_init(struct terakan_physical_device * const device,
       .lower_unpack_snorm_4x8 = true,
       .lower_unpack_32_2x16_split = true,
 
-      .lower_pack_split = true,
+      /* Not `lower_pack_split`: it would replace `pack_half_2x16_split`, which SFN has, with 16-bit
+       * conversions, which it doesn't.
+       */
 
       .lower_extract_byte = true,
       .lower_extract_word = true,

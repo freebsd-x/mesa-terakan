@@ -552,7 +552,7 @@ r600_lower_shared_io_impl(nir_function_impl *impl)
    return nir_progress(progress, impl, nir_metadata_control_flow);
 }
 
-static bool
+bool
 r600_lower_shared_io(nir_shader *nir)
 {
    bool progress = false;

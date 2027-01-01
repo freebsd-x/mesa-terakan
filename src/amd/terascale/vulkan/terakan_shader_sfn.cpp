@@ -331,6 +331,9 @@ terakan_shader_impl_compile(terakan_shader_impl * const shader, terakan_device *
          shader->static_state.stage.cs.spi_compute_num_thread[dimension] =
             nir->info.workgroup_size[dimension];
       }
+      /* In dwords. */
+      shader->static_state.stage.cs.sq_lds_alloc_size =
+         static_cast<uint16_t>(DIV_ROUND_UP(nir->info.shared_size, sizeof(uint32_t)));
    } break;
 
    default:

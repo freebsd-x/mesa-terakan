@@ -112,6 +112,24 @@ struct terakan_shader_ring const terakan_shader_rings[TERAKAN_SHADER_RING_INDEX_
       },
 };
 
+/* In a render pass with multiple views, each is drawn with its layer alone bound, so the layer that
+ * the rasterizer tells is 0, and the layer of the fragment is its view. Without views, the view index
+ * is 0.
+ */
+static bool
+terakan_shader_lower_layer_id_with_views_instr(nir_builder * const builder,
+                                               nir_intrinsic_instr * const intrinsic,
+                                               UNUSED void * const callback_data)
+{
+   if (intrinsic->intrinsic != nir_intrinsic_load_layer_id) {
+      return false;
+   }
+   builder->cursor = nir_after_instr(&intrinsic->instr);
+   nir_def * const layer = nir_iadd(builder, &intrinsic->def, nir_load_view_index(builder));
+   nir_def_rewrite_uses_after(&intrinsic->def, layer);
+   return true;
+}
+
 /* New version. */
 
 nir_shader *
@@ -191,6 +209,14 @@ terakan_nir_from_spirv_pre_link(struct terakan_device * const device, size_t con
     *   - System value input: GPR read, potentially additional ALU instructions.
     *   - Output: Normal export (no indirect indexing in the hardware).
     */
+
+   if (nir->info.stage == MESA_SHADER_FRAGMENT) {
+      /* Input attachments are fetched as the images they are, at the position of the fragment. */
+      static nir_input_attachment_options const input_attachment_options = {};
+      NIR_PASS(_, nir, nir_lower_input_attachments, &input_attachment_options);
+      NIR_PASS(_, nir, nir_shader_intrinsics_pass, terakan_shader_lower_layer_id_with_views_instr,
+               nir_metadata_control_flow, NULL);
+   }
 
    /* Lower system values that are never represented by system varyings. */
    NIR_PASS(_, nir, nir_lower_system_values);
@@ -276,6 +302,18 @@ terakan_nir_from_spirv_pre_link(struct terakan_device * const device, size_t con
             nir_address_format_32bit_index_offset);
    NIR_PASS(_, nir, nir_lower_explicit_io, nir_var_mem_push_const, nir_address_format_32bit_offset);
 
+   if (nir->info.stage == MESA_SHADER_COMPUTE) {
+      /* Workgroup shared variables are in the LDS. */
+      if (!nir->info.shared_memory_explicit_layout) {
+         NIR_PASS(_, nir, nir_lower_vars_to_explicit_types, nir_var_mem_shared,
+                  glsl_get_natural_size_align_bytes);
+      }
+      NIR_PASS(_, nir, nir_lower_explicit_io, nir_var_mem_shared, nir_address_format_32bit_offset);
+      NIR_PASS(_, nir, r600_lower_shared_io);
+   }
+
+   NIR_PASS(_, nir, nir_lower_frexp);
+
    /* After lowering buffer accesses to explicit intrinsics, split them into scalar accesses, to be
     * vectorized later according to the backend access requirements and to the post-link demand.
     */
@@ -321,6 +359,7 @@ terakan_nir_from_spirv_pre_link(struct terakan_device * const device, size_t con
       NIR_PASS(_, nir, terascale_nir_lower_txb_to_txd);
    }
    static nir_lower_tex_options const lower_tex_options = {
+      .lower_txp = ~0u,
       .lower_txf_offset = true,
       .lower_invalid_implicit_lod = true,
       .optimize_txd = true,
