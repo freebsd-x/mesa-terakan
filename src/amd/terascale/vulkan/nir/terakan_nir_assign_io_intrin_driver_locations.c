@@ -310,8 +310,14 @@ terakan_nir_assign_vs_input_load_driver_location_and_sanitize(UNUSED nir_builder
             nir_instr_remove(&intrinsic->instr);
             return true;
          }
-         nir_intrinsic_set_base(intrinsic, util_bitcount(rtv_mapping->rtv_uncompacted_exports &
-                                                         (color_attachment_bit - 1u)));
+         unsigned const hw_rtv_index =
+            util_bitcount(terakan_shader_rtv_mapping_rtv_dsb_uncompacted_exports(*rtv_mapping) &
+                          (color_attachment_bit - 1u));
+         nir_intrinsic_set_base(intrinsic, hw_rtv_index);
+         /* SFN exports to the index from the location, not from the base. */
+         nir_io_semantics hw_semantics = semantics;
+         hw_semantics.location = FRAG_RESULT_DATA0 + hw_rtv_index;
+         nir_intrinsic_set_io_semantics(intrinsic, hw_semantics);
          return true;
       }
    }

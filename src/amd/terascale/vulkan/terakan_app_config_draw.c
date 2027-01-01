@@ -1695,7 +1695,7 @@ terakan_app_config_draw_apply_cb_color_rtv_and_blend_control_target(
     * masking purposes.
     */
    accum->hw_cb_target_mask |= (uint32_t)(write_mask | (format_export_mask ^ 0xFu))
-                               << (4u * app_rtv_index);
+                               << (4u * hw_rtv_index);
    accum->export_formats_used |= (uint8_t)1 << G_028C70_SOURCE_FORMAT(rtv->color.info);
    terakan_hw_config_draw_set_cb_color(hw_config, hw_rtv_index, rtv->bo, &rtv->color, &rtv->meta);
 
