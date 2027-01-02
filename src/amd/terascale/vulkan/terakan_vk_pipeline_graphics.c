@@ -72,6 +72,12 @@ terakan_vk_pipeline_graphics_vertex_input_apply(
                                                      vertex_input->vgt_primitive_type);
    }
 
+   if (BITSET_TEST(vertex_input->static_state,
+                   TERAKAN_VK_PIPELINE_GRAPHICS_VERTEX_INPUT_STATIC_MULTI_PRIM_RESET_ENABLE)) {
+      terakan_app_config_draw_set_vgt_dma_index_buffer_multi_prim_reset_enable(
+         &command_writer->app_config_draw, vertex_input->multi_prim_reset_enable);
+   }
+
    if (vertex_input->sq_resources_fetch_stride.static_stride_needed_for_bindings_bits) {
       bool const use_2048_stride_as_1024 = terakan_vk_state_vertex_input_uses_2048_stride_as_1024(
          terakan_gfx_command_writer_physical_device(command_writer));
@@ -165,6 +171,11 @@ terakan_vk_pipeline_graphics_vertex_input_init_without_fs_linkage_and_creation(
             terakan_vk_state_primitive_topology_vgt_primitive_type(state->ia->primitive_topology);
          BITSET_SET(vertex_input->static_state,
                     TERAKAN_VK_PIPELINE_GRAPHICS_VERTEX_INPUT_STATIC_VGT_PRIMITIVE_TYPE);
+      }
+      if (!BITSET_TEST(state->dynamic, MESA_VK_DYNAMIC_IA_PRIMITIVE_RESTART_ENABLE)) {
+         vertex_input->multi_prim_reset_enable = state->ia->primitive_restart_enable;
+         BITSET_SET(vertex_input->static_state,
+                    TERAKAN_VK_PIPELINE_GRAPHICS_VERTEX_INPUT_STATIC_MULTI_PRIM_RESET_ENABLE);
       }
    }
 }

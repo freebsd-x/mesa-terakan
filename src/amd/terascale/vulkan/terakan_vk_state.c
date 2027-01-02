@@ -411,6 +411,15 @@ terakan_vk_state_dynamic_apply_ia_primitive_topology(
 }
 
 static void
+terakan_vk_state_dynamic_apply_ia_primitive_restart_enable(
+   struct terakan_vk_command_buffer * const command_buffer)
+{
+   terakan_app_config_draw_set_vgt_dma_index_buffer_multi_prim_reset_enable(
+      &command_buffer->core.command_writer.gfx->app_config_draw,
+      command_buffer->vk.dynamic_graphics_state.ia.primitive_restart_enable);
+}
+
+static void
 terakan_vk_state_dynamic_apply_vp_viewport_count(
    struct terakan_vk_command_buffer * const command_buffer)
 {
@@ -949,6 +958,8 @@ static terakan_vk_state_dynamic_apply_function const
       [MESA_VK_DYNAMIC_VI] = terakan_vk_state_dynamic_apply_vi,
       [MESA_VK_DYNAMIC_IA_PRIMITIVE_TOPOLOGY] =
          terakan_vk_state_dynamic_apply_ia_primitive_topology,
+      [MESA_VK_DYNAMIC_IA_PRIMITIVE_RESTART_ENABLE] =
+         terakan_vk_state_dynamic_apply_ia_primitive_restart_enable,
       [MESA_VK_DYNAMIC_VP_VIEWPORT_COUNT] = terakan_vk_state_dynamic_apply_vp_viewport_count,
       [MESA_VK_DYNAMIC_VP_VIEWPORTS] = terakan_vk_state_dynamic_apply_vp_viewports,
       [MESA_VK_DYNAMIC_VP_SCISSOR_COUNT] = terakan_vk_state_dynamic_apply_vp_scissor_count,

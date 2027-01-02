@@ -49,6 +49,7 @@ extern "C" {
 
 enum terakan_vk_pipeline_graphics_vertex_input_static {
    TERAKAN_VK_PIPELINE_GRAPHICS_VERTEX_INPUT_STATIC_VGT_PRIMITIVE_TYPE,
+   TERAKAN_VK_PIPELINE_GRAPHICS_VERTEX_INPUT_STATIC_MULTI_PRIM_RESET_ENABLE,
    TERAKAN_VK_PIPELINE_GRAPHICS_VERTEX_INPUT_STATIC_SQ_PGM_FETCH,
 
    TERAKAN_VK_PIPELINE_GRAPHICS_VERTEX_INPUT_STATIC_COUNT,
@@ -58,6 +59,8 @@ struct terakan_vk_pipeline_graphics_vertex_input {
    BITSET_DECLARE(static_state, TERAKAN_VK_PIPELINE_GRAPHICS_VERTEX_INPUT_STATIC_COUNT);
 
    uint32_t vgt_primitive_type;
+
+   bool multi_prim_reset_enable;
 
    struct {
       uint32_t static_stride_needed_for_bindings_bits;
