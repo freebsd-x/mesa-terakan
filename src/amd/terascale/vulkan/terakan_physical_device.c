@@ -791,6 +791,13 @@ terakan_physical_device_get_capabilities(
    extensions_out->KHR_separate_depth_stencil_layouts = true;
    features_out->separateDepthStencilLayouts = true;
 
+   /* VK_KHR_depth_stencil_resolve (#200, Vulkan 1.2), which VK_KHR_dynamic_rendering needs. */
+   extensions_out->KHR_depth_stencil_resolve = true;
+   properties_out->supportedDepthResolveModes = VK_RESOLVE_MODE_SAMPLE_ZERO_BIT;
+   properties_out->supportedStencilResolveModes = VK_RESOLVE_MODE_SAMPLE_ZERO_BIT;
+   properties_out->independentResolveNone = VK_TRUE;
+   properties_out->independentResolve = VK_TRUE;
+
    /* VK_KHR_uniform_buffer_standard_layout (#254, Vulkan 1.2). */
    extensions_out->KHR_uniform_buffer_standard_layout = true;
    features_out->uniformBufferStandardLayout = true;

@@ -169,6 +169,12 @@ void terakan_meta_resolve_color_attachment(struct terakan_gfx_command_writer * c
                                            VkRect2D area, uint32_t first_layer,
                                            uint32_t layer_count, bool sample_zero);
 
+/* The same for one aspect of a depth / stencil attachment. Sample 0 is taken. */
+void terakan_meta_resolve_depth_stencil_attachment(
+   struct terakan_gfx_command_writer * command_writer,
+   struct terakan_vk_image_view const * src_view, struct terakan_vk_image_view const * dst_view,
+   VkImageAspectFlagBits aspect, VkRect2D area, uint32_t first_layer, uint32_t layer_count);
+
 struct terakan_vk_image;
 
 /* Copies layers of a mip level of the depth of an image to where it is drawn to apart from the

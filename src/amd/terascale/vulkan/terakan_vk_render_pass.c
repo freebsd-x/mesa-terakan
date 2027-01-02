@@ -291,7 +291,26 @@ terakan_vk_CmdBeginRendering(VkCommandBuffer const commandBuffer,
    vk_command_buffer->color_resolve_.area = pRenderingInfo->renderArea;
    vk_command_buffer->color_resolve_.layer_count = layer_count_minus_1 + 1;
    vk_command_buffer->color_resolve_.view_mask = view_mask;
+   vk_command_buffer->color_resolve_.depth_dst_view = NULL;
+   vk_command_buffer->color_resolve_.stencil_dst_view = NULL;
    if (!(pRenderingInfo->flags & VK_RENDERING_SUSPENDING_BIT)) {
+      VkRenderingAttachmentInfo const * const depth_attachment = pRenderingInfo->pDepthAttachment;
+      if (depth_attachment != NULL && depth_attachment->imageView != VK_NULL_HANDLE &&
+          depth_attachment->resolveMode == VK_RESOLVE_MODE_SAMPLE_ZERO_BIT) {
+         vk_command_buffer->color_resolve_.depth_src_view =
+            terakan_vk_image_view_from_handle(depth_attachment->imageView);
+         vk_command_buffer->color_resolve_.depth_dst_view =
+            terakan_vk_image_view_from_handle(depth_attachment->resolveImageView);
+      }
+      VkRenderingAttachmentInfo const * const stencil_attachment =
+         pRenderingInfo->pStencilAttachment;
+      if (stencil_attachment != NULL && stencil_attachment->imageView != VK_NULL_HANDLE &&
+          stencil_attachment->resolveMode == VK_RESOLVE_MODE_SAMPLE_ZERO_BIT) {
+         vk_command_buffer->color_resolve_.stencil_src_view =
+            terakan_vk_image_view_from_handle(stencil_attachment->imageView);
+         vk_command_buffer->color_resolve_.stencil_dst_view =
+            terakan_vk_image_view_from_handle(stencil_attachment->resolveImageView);
+      }
       u_foreach_bit (color_attachment_index, color_attachments_bound) {
          VkRenderingAttachmentInfo const * const color_attachment =
             &pRenderingInfo->pColorAttachments[color_attachment_index];
@@ -363,7 +382,6 @@ terakan_vk_CmdEndRendering(UNUSED VkCommandBuffer const commandBuffer)
 
    /* The multisampled color attachments into their resolve attachments, now that the attachments
     * aren't bound.
-    * TODO: Depth and stencil resolving.
     */
    uint32_t const color_resolve_attachments = vk_command_buffer->color_resolve_.attachments;
    vk_command_buffer->color_resolve_.attachments = 0;
@@ -386,6 +404,34 @@ terakan_vk_CmdEndRendering(UNUSED VkCommandBuffer const commandBuffer)
             vk_command_buffer->color_resolve_.dst_views[color_attachment_index],
             vk_command_buffer->color_resolve_.area, 0,
             vk_command_buffer->color_resolve_.layer_count, sample_zero);
+      }
+   }
+
+   for (unsigned is_stencil = 0; is_stencil <= 1; ++is_stencil) {
+      struct terakan_vk_image_view const * const src_view =
+         is_stencil ? vk_command_buffer->color_resolve_.stencil_src_view
+                    : vk_command_buffer->color_resolve_.depth_src_view;
+      struct terakan_vk_image_view const ** const dst_view_ptr =
+         is_stencil ? &vk_command_buffer->color_resolve_.stencil_dst_view
+                    : &vk_command_buffer->color_resolve_.depth_dst_view;
+      struct terakan_vk_image_view const * const dst_view = *dst_view_ptr;
+      *dst_view_ptr = NULL;
+      if (dst_view == NULL) {
+         continue;
+      }
+      VkImageAspectFlagBits const aspect =
+         is_stencil ? VK_IMAGE_ASPECT_STENCIL_BIT : VK_IMAGE_ASPECT_DEPTH_BIT;
+      if (resolve_view_mask != 0) {
+         u_foreach_bit (view, resolve_view_mask) {
+            terakan_meta_resolve_depth_stencil_attachment(
+               vk_command_buffer->core.command_writer.gfx, src_view, dst_view, aspect,
+               vk_command_buffer->color_resolve_.area, view, 1);
+         }
+      } else {
+         terakan_meta_resolve_depth_stencil_attachment(
+            vk_command_buffer->core.command_writer.gfx, src_view, dst_view, aspect,
+            vk_command_buffer->color_resolve_.area, 0,
+            vk_command_buffer->color_resolve_.layer_count);
       }
    }
 }

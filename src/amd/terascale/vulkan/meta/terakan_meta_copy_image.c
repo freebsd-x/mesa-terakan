@@ -368,12 +368,14 @@ struct terakan_meta_shader const terakan_meta_copy_image_to_db_ps = {
 /* Copies between depth / stencil images whose samples are stored in the order of the depth buffer, so
  * they can't be written via the color buffer. The formats of the images are the same, as without
  * `VK_KHR_maintenance8` depth and stencil can be copied only between the same formats.
+ *
+ * Only sample 0 is copied to a single-sampled image (to resolve to it).
  */
 static void
 terakan_meta_copy_multisampled_image_to_db(
    struct terakan_gfx_command_writer * const command_writer,
    struct terakan_vk_image const * const dst_image, struct terakan_vk_image const * const src_image,
-   VkCopyImageInfo2 const * const copy_info)
+   uint32_t const region_count, VkImageCopy2 const * const regions)
 {
    unsigned const samples_log2 = dst_image->extent.samples_log2;
 
@@ -415,8 +417,8 @@ terakan_meta_copy_multisampled_image_to_db(
    struct terakan_meta_config_push_constants_state constants_state =
       terakan_meta_config_push_constants_state_init(sizeof(old_constants), old_constants);
 
-   for (uint32_t region_index = 0; region_index < copy_info->regionCount; ++region_index) {
-      VkImageCopy2 const * const region = &copy_info->pRegions[region_index];
+   for (uint32_t region_index = 0; region_index < region_count; ++region_index) {
+      VkImageCopy2 const * const region = &regions[region_index];
 
       /* Multisampled images are two-dimensional. */
       src_descriptor_create_info.subresource_range = terakan_vk_image_descriptor_subresource_range(
@@ -449,9 +451,15 @@ terakan_meta_copy_multisampled_image_to_db(
             dst_image->vk.aspects, VK_IMAGE_ASPECT_STENCIL_BIT)];
       }
       if (dst_image->vk.aspects & VK_IMAGE_ASPECT_DEPTH_BIT) {
+         uint8_t const first_drawn_apart_level =
+            dst_image->surface_set.depth_first_drawn_apart_level;
          dst_descriptor_create_info.surface =
-            &dst_image->surface_set.aspects[terakan_vk_image_aspect_surface_index(
-               dst_image->vk.aspects, VK_IMAGE_ASPECT_DEPTH_BIT)];
+            first_drawn_apart_level != 0 &&
+                  dst_descriptor_create_info.subresource_range.base_mip_level >=
+                     first_drawn_apart_level
+               ? &dst_image->surface_set.depth_drawn_apart
+               : &dst_image->surface_set.aspects[terakan_vk_image_aspect_surface_index(
+                    dst_image->vk.aspects, VK_IMAGE_ASPECT_DEPTH_BIT)];
          dst_descriptor_create_info.view_format = dst_descriptor_create_info.surface->format;
       }
       struct terakan_depth_stencil_descriptor dst_descriptor;
@@ -515,8 +523,11 @@ terakan_meta_copy_multisampled_image_to_db(
                   (VkRect2D){.offset = {.x = region->dstOffset.x, .y = region->dstOffset.y},
                              .extent = {.width = region->extent.width,
                                         .height = region->extent.height}},
-                  (struct terakan_screen_rect){.bounds = {[1] = {dst_image->vk.extent.width,
-                                                                 dst_image->vk.extent.height}}}),
+                  (struct terakan_screen_rect){.bounds = {
+                                                   [1] = {u_minify(dst_image->vk.extent.width,
+                                                                   region->dstSubresource.mipLevel),
+                                                          u_minify(dst_image->vk.extent.height,
+                                                                   region->dstSubresource.mipLevel)}}}),
                layer_count);
          }
       }
@@ -557,7 +568,8 @@ terakan_vk_CmdCopyImage2(VkCommandBuffer const commandBuffer,
    if (samples_log2 != 0u &&
        (dst_image->vk.usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0) {
       terakan_meta_copy_multisampled_image_to_db(command_writer, dst_image, src_image,
-                                                 pCopyImageInfo);
+                                                 pCopyImageInfo->regionCount,
+                                                 pCopyImageInfo->pRegions);
       return;
    }
 
@@ -834,4 +846,74 @@ terakan_meta_copy_depth_drawn_apart(struct terakan_gfx_command_writer * const co
    terakan_barrier_emit_actions_unconditionally(
       command_writer, TERAKAN_BARRIER_ACTION_FLUSH_INV_CB_RTV_DATA |
                          TERAKAN_BARRIER_ACTION_PARTIAL_FLUSH_CP_THROUGH_PS);
+}
+
+void
+terakan_meta_resolve_depth_stencil_attachment(
+   struct terakan_gfx_command_writer * const command_writer,
+   struct terakan_vk_image_view const * const src_view,
+   struct terakan_vk_image_view const * const dst_view, VkImageAspectFlagBits const aspect,
+   VkRect2D const area, uint32_t const first_layer, uint32_t layer_count)
+{
+   struct terakan_vk_image const * const src_image =
+      container_of(src_view->vk.image, struct terakan_vk_image const, vk);
+   struct terakan_vk_image const * const dst_image =
+      container_of(dst_view->vk.image, struct terakan_vk_image const, vk);
+   if (src_image->extent.samples_log2 == 0u || dst_image->extent.samples_log2 != 0u ||
+       src_image->bo == NULL || dst_image->bo == NULL ||
+       !(src_image->vk.aspects & dst_image->vk.aspects & aspect) ||
+       first_layer >= src_view->vk.layer_count || first_layer >= dst_view->vk.layer_count) {
+      return;
+   }
+   layer_count = MIN3(layer_count, src_view->vk.layer_count - first_layer,
+                      dst_view->vk.layer_count - first_layer);
+   uint32_t const dst_level = dst_view->vk.base_mip_level;
+   uint32_t const dst_layer = dst_view->vk.base_array_layer + first_layer;
+
+   uint8_t const first_drawn_apart_level = dst_image->surface_set.depth_first_drawn_apart_level;
+   bool const drawn_apart = aspect == VK_IMAGE_ASPECT_DEPTH_BIT && first_drawn_apart_level != 0 &&
+                            dst_level >= first_drawn_apart_level;
+   if (drawn_apart) {
+      /* For what is outside the area. */
+      terakan_meta_copy_depth_drawn_apart(command_writer, dst_image, (uint8_t)dst_level,
+                                          (uint16_t)dst_layer, (uint16_t)layer_count, false);
+   }
+
+   /* What was drawn to the multisampled attachment has to be in memory, and not in the texture
+    * cache as it was before, when it's fetched.
+    */
+   terakan_barrier_emit_actions_unconditionally(
+      command_writer,
+      TERAKAN_BARRIER_ACTION_FLUSH_INV_DB_DATA | TERAKAN_BARRIER_ACTION_FLUSH_INV_DB_META |
+         TERAKAN_BARRIER_ACTION_FLUSH_INV_CB_RTV_DATA |
+         TERAKAN_BARRIER_ACTION_PARTIAL_FLUSH_CP_THROUGH_PS | TERAKAN_BARRIER_ACTION_INV_TC);
+
+   VkImageCopy2 const region = {
+      .sType = VK_STRUCTURE_TYPE_IMAGE_COPY_2,
+      .srcSubresource = {.aspectMask = aspect,
+                         .mipLevel = src_view->vk.base_mip_level,
+                         .baseArrayLayer = src_view->vk.base_array_layer + first_layer,
+                         .layerCount = layer_count},
+      .srcOffset = {.x = area.offset.x, .y = area.offset.y},
+      .dstSubresource = {.aspectMask = aspect,
+                         .mipLevel = dst_level,
+                         .baseArrayLayer = dst_layer,
+                         .layerCount = layer_count},
+      .dstOffset = {.x = area.offset.x, .y = area.offset.y},
+      .extent = {.width = area.extent.width, .height = area.extent.height, .depth = 1},
+   };
+   terakan_meta_copy_multisampled_image_to_db(command_writer, dst_image, src_image, 1, &region);
+
+   if (drawn_apart) {
+      terakan_meta_copy_depth_drawn_apart(command_writer, dst_image, (uint8_t)dst_level,
+                                          (uint16_t)dst_layer, (uint16_t)layer_count, true);
+   }
+
+   /* For the application, resolving is writing to a color attachment even for depth and stencil, so
+    * its barriers won't flush the depth buffer.
+    */
+   command_writer->pending_barrier_actions |=
+      TERAKAN_BARRIER_ACTION_FLUSH_INV_DB_DATA | TERAKAN_BARRIER_ACTION_FLUSH_INV_DB_META |
+      TERAKAN_BARRIER_ACTION_FLUSH_INV_CB_RTV_DATA |
+      TERAKAN_BARRIER_ACTION_PARTIAL_FLUSH_CP_THROUGH_PS | TERAKAN_BARRIER_ACTION_INV_TC;
 }
