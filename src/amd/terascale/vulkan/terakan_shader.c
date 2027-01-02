@@ -553,6 +553,19 @@ terakan_nir_type_size_align_scratch(glsl_type const * const type, unsigned * con
    *alignment = 1;
 }
 
+/* Loads of up to 4 whole dwords following each other can be one fetch. */
+static bool
+terakan_shader_should_vectorize_buffer_load(unsigned const align_mul, unsigned const align_offset,
+                                            unsigned const bit_size, unsigned const num_components,
+                                            int64_t const hole_size,
+                                            nir_intrinsic_instr * const low,
+                                            UNUSED nir_intrinsic_instr * const high,
+                                            UNUSED void * const data)
+{
+   return nir_intrinsic_infos[low->intrinsic].has_dest && bit_size == 32 && num_components <= 4 &&
+          hole_size <= 0 && nir_combined_align(align_mul, align_offset) >= sizeof(uint32_t);
+}
+
 struct terakan_nir_lower_and_optimize_post_link_result
 terakan_nir_lower_and_optimize_post_link(
    nir_shader * const nir,
@@ -669,6 +682,24 @@ terakan_nir_lower_and_optimize_post_link(
          NIR_PASS(progress, nir, nir_opt_dce);
       } while (progress);
    };
+
+   /* Join the scalar loads from buffers. Only the first dword of a fetch is checked against the size
+    * of the buffer on R8xx, so with `robustBufferAccess`, a part of a joined load that's out of
+    * bounds could be read from outside the buffer.
+    */
+   if (!options->robust_buffer_access && !options->robust_buffer_access_2) {
+      static nir_load_store_vectorize_options const vectorize_options = {
+         .callback = terakan_shader_should_vectorize_buffer_load,
+         .modes = nir_var_mem_ubo | nir_var_mem_ssbo,
+      };
+      bool progress = false;
+      NIR_PASS(_, nir, nir_opt_cse);
+      NIR_PASS(progress, nir, nir_opt_load_store_vectorize, &vectorize_options);
+      if (progress) {
+         NIR_PASS(_, nir, nir_opt_copy_prop);
+         NIR_PASS(_, nir, nir_opt_dce);
+      }
+   }
 
    /* Finally lower bindings to backend instructions referencing SQK at hardware register indices.
     */

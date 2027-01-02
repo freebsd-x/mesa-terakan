@@ -508,6 +508,7 @@ struct terakan_nir_lower_and_optimize_post_link_options {
    struct terakan_nir_get_pipeline_layout_binding_functions const * get_binding_functions;
    void const * get_binding_functions_data;
 
+   bool robust_buffer_access;
    bool robust_buffer_access_2;
 
    /* For a fragment shader, whether the pipeline asks for more than one invocation for a pixel, by

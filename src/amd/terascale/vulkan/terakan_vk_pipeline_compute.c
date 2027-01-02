@@ -144,6 +144,7 @@ terakan_vk_pipeline_compute_create(struct terakan_device * const device,
       .get_binding_functions_data = pipeline_layout,
 
       /* TODO(Triang3l): `VK_EXT_pipeline_robustness`. */
+      .robust_buffer_access = device->vk.enabled_features.robustBufferAccess,
       .robust_buffer_access_2 = device->vk.enabled_features.robustBufferAccess2,
 
       .physical_device = physical_device,
