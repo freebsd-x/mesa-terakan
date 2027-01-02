@@ -764,6 +764,40 @@ terakan_physical_device_get_capabilities(
     */
    extensions_out->KHR_descriptor_update_template = true;
 
+   /* VK_KHR_maintenance1 (#70, Vulkan 1.1). */
+   extensions_out->KHR_maintenance1 = true;
+
+   /* VK_KHR_storage_buffer_storage_class (#132, Vulkan 1.1). */
+   extensions_out->KHR_storage_buffer_storage_class = true;
+
+   /* VK_KHR_relaxed_block_layout (#145, Vulkan 1.1): buffers are read and written by 32 bits. */
+   extensions_out->KHR_relaxed_block_layout = true;
+
+   /* VK_KHR_maintenance2 (#118, Vulkan 1.1). There is no tessellation. */
+   extensions_out->KHR_maintenance2 = true;
+
+   /* VK_KHR_image_format_list (#148, Vulkan 1.2), which VK_KHR_swapchain_mutable_format needs. The
+    * storage of images doesn't depend on the formats of their views.
+    */
+   extensions_out->KHR_image_format_list = true;
+
+   /* VK_KHR_create_renderpass2 (#110), VK_KHR_imageless_framebuffer (#109),
+    * VK_KHR_separate_depth_stencil_layouts (#242), all Vulkan 1.2, by the common code. Nothing
+    * depends on the image layouts.
+    */
+   extensions_out->KHR_create_renderpass2 = true;
+   extensions_out->KHR_imageless_framebuffer = true;
+   features_out->imagelessFramebuffer = true;
+   extensions_out->KHR_separate_depth_stencil_layouts = true;
+   features_out->separateDepthStencilLayouts = true;
+
+   /* VK_KHR_uniform_buffer_standard_layout (#254, Vulkan 1.2). */
+   extensions_out->KHR_uniform_buffer_standard_layout = true;
+   features_out->uniformBufferStandardLayout = true;
+
+   /* VK_KHR_copy_commands2 (#338, Vulkan 1.3). */
+   extensions_out->KHR_copy_commands2 = true;
+
    /* VK_KHR_maintenance3 (#169, Vulkan 1.1). Both limits are the least that may be given: what a
     * set can really hold depends on the stages and the descriptor types (the hardware's binding
     * registers), which is what vkGetDescriptorSetLayoutSupport answers.
