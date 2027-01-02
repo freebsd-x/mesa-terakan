@@ -1841,22 +1841,23 @@ terakan_nir_lower_bindings_instr_ssbo_atomic(nir_builder * const builder,
                                    (access & ACCESS_INCLUDE_HELPERS) != 0, state),
       2);
 
-   nir_def * const compare_value = intrinsic->intrinsic == nir_intrinsic_ssbo_atomic_swap
-                                      ? intrinsic->src[3].ssa
-                                      : nir_undef(builder, 1, 32);
+   /* The value to compare to is before the new one in the sources. */
+   bool const is_swap = intrinsic->intrinsic == nir_intrinsic_ssbo_atomic_swap;
+   nir_def * const value = intrinsic->src[is_swap ? 3 : 2].ssa;
+   nir_def * const compare_value = is_swap ? intrinsic->src[2].ssa : nir_undef(builder, 1, 32);
 
    if (result_used) {
       nir_def_replace(
          &intrinsic->def,
          nir_uav_returning_instr_r600(
-            builder, 1, binding_array_index, uav_coord, intrinsic->src[2].ssa, compare_value,
+            builder, 1, binding_array_index, uav_coord, value, compare_value,
             terakan_nir_uav_immed_coord(builder, &state->physical_device->chip_info),
             .uav_op_r600 = uav_op, .access = access, .binding = uav_base,
             .uav_return_binding_r600 = terakan_nir_use_uav_immediate_srvs(
                builder, uav_base, mutable_srv_binding.array_size, state),
             .mega_fetch_count_r600 = sizeof(uint32_t)));
    } else {
-      nir_uav_instr_r600(builder, binding_array_index, uav_coord, intrinsic->src[2].ssa,
+      nir_uav_instr_r600(builder, binding_array_index, uav_coord, value,
                          compare_value, .uav_op_r600 = uav_op, .access = access,
                          .binding = uav_base);
       nir_def_replace(&intrinsic->def,
@@ -2079,15 +2080,16 @@ terakan_nir_lower_bindings_instr_image_atomic(nir_builder * const builder,
          : terakan_nir_image_uav_coord(builder, intrinsic->src[1].ssa, dimensionality,
                                        nir_intrinsic_image_array(intrinsic));
 
-   nir_def * const compare_value = intrinsic->intrinsic == nir_intrinsic_bindless_image_atomic_swap
-                                      ? intrinsic->src[4].ssa
-                                      : nir_undef(builder, 1, 32);
+   /* The value to compare to is before the new one in the sources. */
+   bool const is_swap = intrinsic->intrinsic == nir_intrinsic_bindless_image_atomic_swap;
+   nir_def * const value = intrinsic->src[is_swap ? 4 : 3].ssa;
+   nir_def * const compare_value = is_swap ? intrinsic->src[3].ssa : nir_undef(builder, 1, 32);
 
    if (result_used) {
       nir_def_replace(
          &intrinsic->def,
          nir_uav_returning_instr_r600(
-            builder, 1, binding_array_index, uav_coord, intrinsic->src[3].ssa, compare_value,
+            builder, 1, binding_array_index, uav_coord, value, compare_value,
             terakan_nir_uav_immed_coord(builder, &state->physical_device->chip_info),
             .uav_op_r600 = uav_op, .access = access, .binding = uav_base,
             .uav_return_binding_r600 = terakan_nir_use_uav_immediate_srvs(
@@ -2100,13 +2102,13 @@ terakan_nir_lower_bindings_instr_image_atomic(nir_builder * const builder,
        */
       nir_def * const zero = nir_imm_zero(builder, 1, 32);
       nir_uav_instr_r600(builder, binding_array_index, uav_coord,
-                         nir_vec4(builder, intrinsic->src[3].ssa, zero, zero, zero),
+                         nir_vec4(builder, value, zero, zero, zero),
                          nir_undef(builder, 1, 32), .uav_op_r600 = V_RAT_INST_STORE_TYPED,
                          .access = access, .binding = uav_base);
       nir_def_replace(&intrinsic->def,
                       nir_undef(builder, intrinsic->def.num_components, intrinsic->def.bit_size));
    } else {
-      nir_uav_instr_r600(builder, binding_array_index, uav_coord, intrinsic->src[3].ssa,
+      nir_uav_instr_r600(builder, binding_array_index, uav_coord, value,
                          compare_value, .uav_op_r600 = uav_op, .access = access,
                          .binding = uav_base);
       nir_def_replace(&intrinsic->def,
