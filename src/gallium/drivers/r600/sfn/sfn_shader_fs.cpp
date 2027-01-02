@@ -141,6 +141,8 @@ FragmentShader::process_stage_intrinsic(nir_intrinsic_instr *intr)
       return load_input(intr);
    case nir_intrinsic_load_interpolated_input:
       return load_interpolated_input(intr);
+   /* The invocation goes on as a helper one after a kill. */
+   case nir_intrinsic_demote_if:
    case nir_intrinsic_terminate_if:
       m_uses_discard = true;
       emit_instruction(new AluInstr(op2_killne_int,
@@ -150,6 +152,7 @@ FragmentShader::process_stage_intrinsic(nir_intrinsic_instr *intr)
                                     AluInstr::empty));
 
       return true;
+   case nir_intrinsic_demote:
    case nir_intrinsic_terminate:
       m_uses_discard = true;
       emit_instruction(new AluInstr(op2_kille_int,
