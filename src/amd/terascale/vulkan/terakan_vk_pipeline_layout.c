@@ -271,6 +271,10 @@ terakan_vk_CmdBindDescriptorSets(VkCommandBuffer const commandBuffer,
                         uav.color.dim = (uint32_t)MIN2(
                            uav.color.dim,
                            (uav_buffer_remaining_size - dynamic_offset - 1u) / sizeof(uint32_t));
+                        /* The elements are counted from the aligned base, like in
+                         * `terakan_color_descriptor_calculate_buffer_base_dim_offset`.
+                         */
+                        uav.color.dim += uav.color.view / (uint32_t)sizeof(uint32_t);
                      }
                   }
                   if (is_compute) {
