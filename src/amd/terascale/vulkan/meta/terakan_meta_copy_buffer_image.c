@@ -513,7 +513,8 @@ terakan_meta_copy_buffer_image_translate_region_image(
    terakan_vk_image_descriptor_create_info_set_image(
       &region_image_out->image_descriptor_create_info, image);
 #if UTIL_ARCH_BIG_ENDIAN
-   if (terakan_vk_image_is_little_endian(image->vk.usage)) {
+   if (terakan_vk_image_is_little_endian(
+             terakan_vk_image_usage_of_all_aspects(&image->vk))) {
       region_image_out->image_descriptor_create_info.view_format.host_endian_swap =
          surface->format.host_endian_swap;
    }

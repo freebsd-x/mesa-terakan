@@ -407,8 +407,16 @@ terakan_vk_CreateImage(VkDevice const deviceHandle, VkImageCreateInfo const * co
    struct terakan_physical_device * const physical_device = terakan_device_physical_device(device);
 
    /* #MemoryIntegrity. */
+   VkImageStencilUsageCreateInfo const * const stencil_usage_info =
+      vk_find_struct_const(pCreateInfo->pNext, IMAGE_STENCIL_USAGE_CREATE_INFO);
+   VkImageStencilUsageCreateInfo const image_format_stencil_usage_info = {
+      .sType = VK_STRUCTURE_TYPE_IMAGE_STENCIL_USAGE_CREATE_INFO,
+      .stencilUsage =
+         stencil_usage_info != NULL ? stencil_usage_info->stencilUsage : pCreateInfo->usage,
+   };
    VkPhysicalDeviceImageFormatInfo2 const image_format_info = {
       .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2,
+      .pNext = &image_format_stencil_usage_info,
       .format = pCreateInfo->format,
       .type = pCreateInfo->imageType,
       .tiling = pCreateInfo->tiling,
@@ -595,7 +603,8 @@ terakan_vk_CreateImageView(VkDevice const deviceHandle,
          descriptor_create_info.view_format =
             terascale_format_info_r89xx[vk_format_to_pipe_format(image_view->vk.view_format)];
 #if UTIL_ARCH_BIG_ENDIAN
-         if (terakan_vk_image_is_little_endian(image->vk.usage)) {
+         if (terakan_vk_image_is_little_endian(
+                terakan_vk_image_usage_of_all_aspects(&image->vk))) {
             descriptor_create_info.view_format.host_endian_swap = TERASCALE_ENDIAN_SWAP_NONE;
          }
 #endif
@@ -640,7 +649,8 @@ terakan_vk_CreateImageView(VkDevice const deviceHandle,
        * stencil descriptors for images merely created with a depth / stencil format, but only for
        * non-DB uses.
        */
-      if (image->vk.usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) {
+      if (terakan_vk_image_usage_of_all_aspects(&image->vk) &
+          VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) {
          if (image->vk.aspects & VK_IMAGE_ASPECT_DEPTH_BIT) {
             uint8_t const first_drawn_apart_level =
                image->surface_set.depth_first_drawn_apart_level;

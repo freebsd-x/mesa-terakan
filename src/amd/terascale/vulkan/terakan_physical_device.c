@@ -669,6 +669,7 @@ terakan_physical_device_get_capabilities(
    }
 
    properties_out->framebufferColorSampleCounts = image_sample_counts;
+   properties_out->framebufferIntegerColorSampleCounts = image_sample_counts;
    properties_out->framebufferDepthSampleCounts = image_sample_counts;
    properties_out->framebufferStencilSampleCounts = image_sample_counts;
    properties_out->framebufferNoAttachmentsSampleCounts = rasterization_sample_counts;
@@ -797,6 +798,33 @@ terakan_physical_device_get_capabilities(
    properties_out->supportedStencilResolveModes = VK_RESOLVE_MODE_SAMPLE_ZERO_BIT;
    properties_out->independentResolveNone = VK_TRUE;
    properties_out->independentResolve = VK_TRUE;
+
+   /* VK_EXT_separate_stencil_usage (#247, Vulkan 1.2). */
+   extensions_out->EXT_separate_stencil_usage = true;
+
+   /* VK_KHR_driver_properties (#197, Vulkan 1.2). No identifier has been registered for this driver,
+    * and the one of another driver would bring its workarounds. The version of the conformance tests
+    * passed stays 0.0.0.0, as it's not a conformant implementation.
+    */
+   extensions_out->KHR_driver_properties = true;
+   snprintf(properties_out->driverName, sizeof(properties_out->driverName), "terakan");
+   snprintf(properties_out->driverInfo, sizeof(properties_out->driverInfo),
+            "Mesa " PACKAGE_VERSION);
+
+   /* VK_KHR_shader_float_controls (#198, Vulkan 1.2): none of them can be chosen. */
+   extensions_out->KHR_shader_float_controls = true;
+   properties_out->denormBehaviorIndependence = VK_SHADER_FLOAT_CONTROLS_INDEPENDENCE_NONE;
+   properties_out->roundingModeIndependence = VK_SHADER_FLOAT_CONTROLS_INDEPENDENCE_NONE;
+
+   /* VK_KHR_spirv_1_4 (#237, Vulkan 1.2), by the common code. */
+   extensions_out->KHR_spirv_1_4 = true;
+
+   /* VK_KHR_shader_subgroup_extended_types (#176, Vulkan 1.2), and the identifiers of broadcasts
+    * (Vulkan 1.2): there is one invocation in a subgroup, see `subgroupSize`.
+    */
+   extensions_out->KHR_shader_subgroup_extended_types = true;
+   features_out->shaderSubgroupExtendedTypes = true;
+   features_out->subgroupBroadcastDynamicId = true;
 
    /* VK_KHR_uniform_buffer_standard_layout (#254, Vulkan 1.2). */
    extensions_out->KHR_uniform_buffer_standard_layout = true;

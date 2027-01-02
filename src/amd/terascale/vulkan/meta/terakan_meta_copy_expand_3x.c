@@ -396,7 +396,8 @@ terakan_meta_copy_expand_3x_buffer_to_image(
       terakan_vk_buffer_from_handle(copy_buffer_to_image_info->srcBuffer);
 
 #if UTIL_ARCH_BIG_ENDIAN
-   assert(!terakan_vk_image_is_little_endian(image->vk.usage));
+   assert(!terakan_vk_image_is_little_endian(
+             terakan_vk_image_usage_of_all_aspects(&image->vk)));
 #endif
 
    uint8_t const bytes_per_block =
@@ -504,7 +505,8 @@ terakan_meta_copy_expand_3x_image_to_buffer(
       terakan_vk_image_from_handle(copy_image_to_buffer_info->srcImage);
 
 #if UTIL_ARCH_BIG_ENDIAN
-   assert(!terakan_vk_image_is_little_endian(image->vk.usage));
+   assert(!terakan_vk_image_is_little_endian(
+             terakan_vk_image_usage_of_all_aspects(&image->vk)));
 #endif
 
    uint8_t const bytes_per_block =
@@ -642,8 +644,10 @@ terakan_meta_copy_expand_3x_image(struct terakan_gfx_command_writer * const comm
    uint8_t const src_bytes_per_surfel = src_bytes_per_block / 3u;
 
 #if UTIL_ARCH_BIG_ENDIAN
-   assert(!terakan_vk_image_is_little_endian(src_image->vk.usage));
-   assert(!terakan_vk_image_is_little_endian(dst_image->vk.usage));
+   assert(!terakan_vk_image_is_little_endian(
+             terakan_vk_image_usage_of_all_aspects(&src_image->vk)));
+   assert(!terakan_vk_image_is_little_endian(
+             terakan_vk_image_usage_of_all_aspects(&dst_image->vk)));
 #endif
 
    /* The source descriptor base is the rectangle origin. */

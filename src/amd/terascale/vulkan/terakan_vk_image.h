@@ -94,6 +94,15 @@ struct terakan_vk_image {
 
 VK_DEFINE_NONDISP_HANDLE_CASTS(terakan_vk_image, vk.base, VkImage, VK_OBJECT_TYPE_IMAGE)
 
+/* What the image may be used for through any of its aspects: the stencil aspect may have a usage of
+ * its own.
+ */
+static inline VkImageUsageFlags2KHR
+terakan_vk_image_usage_of_all_aspects(struct vk_image const * const image)
+{
+   return image->usage | image->stencil_usage;
+}
+
 #if UTIL_ARCH_BIG_ENDIAN
 static inline bool
 terakan_vk_image_is_little_endian(VkImageUsageFlags2KHR const usage)

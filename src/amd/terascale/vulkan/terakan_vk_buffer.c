@@ -323,3 +323,22 @@ terakan_vk_CreateBufferView(VkDevice const deviceHandle,
    *pView = terakan_vk_buffer_view_to_handle(buffer_view);
    return VK_SUCCESS;
 }
+
+/* Entry points that Vulkan 1.2 must have, though without the `bufferDeviceAddress` and
+ * `bufferDeviceAddressCaptureReplay` features, nothing may call them.
+ */
+
+VKAPI_ATTR uint64_t VKAPI_CALL
+terakan_vk_GetBufferOpaqueCaptureAddress(UNUSED VkDevice const device,
+                                         UNUSED VkBufferDeviceAddressInfo const * const pInfo)
+{
+   return 0;
+}
+
+VKAPI_ATTR uint64_t VKAPI_CALL
+terakan_vk_GetDeviceMemoryOpaqueCaptureAddress(
+   UNUSED VkDevice const device,
+   UNUSED VkDeviceMemoryOpaqueCaptureAddressInfo const * const pInfo)
+{
+   return 0;
+}

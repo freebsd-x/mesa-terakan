@@ -373,7 +373,8 @@ terakan_meta_clear_image_surface(struct terakan_gfx_command_writer * const comma
    };
    terakan_vk_image_descriptor_create_info_set_image(&image_descriptor_create_info, image);
 #if UTIL_ARCH_BIG_ENDIAN
-   if (terakan_vk_image_is_little_endian(image->vk.usage)) {
+   if (terakan_vk_image_is_little_endian(
+             terakan_vk_image_usage_of_all_aspects(&image->vk))) {
       /* The constant is in the host (big-endian) byte order, the image is little-endian. */
       /* TODO(Triang3l): Byte-swap the constant instead possibly, and handle `PIPE_FORMAT_*_LE` if
        * applicable to Vulkan (the host endian is assumed to be little for them, but the packing is
@@ -559,7 +560,8 @@ terakan_vk_CmdClearDepthStencilImage(VkCommandBuffer const commandBuffer, VkImag
          ? &image->surface_set.aspects[stencil_surface_index]
          : NULL;
 
-   if (!(image->vk.usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)) {
+   if (!(terakan_vk_image_usage_of_all_aspects(&image->vk) &
+         VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)) {
       if (depth_surface != NULL) {
          enum pipe_format const depth_format =
             vk_format_to_pipe_format(vk_format_depth_only(image->vk.format));

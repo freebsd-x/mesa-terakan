@@ -302,6 +302,12 @@ terakan_vk_GetPhysicalDeviceImageFormatProperties2(
       return VK_ERROR_FORMAT_NOT_SUPPORTED;
    }
 
+   /* The stencil aspect may have a usage of its own. */
+   VkImageUsageFlags usage = pImageFormatInfo->usage;
+   if (vk_format_has_stencil(pImageFormatInfo->format)) {
+      usage |= (VkImageUsageFlags)vk_image_format_info_2_stencil_usage(pImageFormatInfo);
+   }
+
    /* With extended usage, the usage may be one of only the formats of the views. */
    if (!(pImageFormatInfo->flags & VK_IMAGE_CREATE_EXTENDED_USAGE_BIT)) {
       /* Of the features, any is enough. */
@@ -320,7 +326,7 @@ terakan_vk_GetPhysicalDeviceImageFormatProperties2(
                                                   VK_FORMAT_FEATURE_2_DEPTH_STENCIL_ATTACHMENT_BIT},
       };
       for (unsigned i = 0; i < ARRAY_SIZE(usages_features); ++i) {
-         if ((pImageFormatInfo->usage & usages_features[i].usage) &&
+         if ((usage & usages_features[i].usage) &&
              !(features & usages_features[i].features)) {
             return VK_ERROR_FORMAT_NOT_SUPPORTED;
          }
@@ -330,7 +336,7 @@ terakan_vk_GetPhysicalDeviceImageFormatProperties2(
    VkImageFormatProperties image_format_properties;
 
    bool const is_target =
-      (pImageFormatInfo->usage & (VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+      (usage & (VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
                                   VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)) != 0;
 
    image_format_properties.maxExtent.width = TERAKAN_IMAGE_MAX_WIDTH_HEIGHT;
@@ -354,7 +360,7 @@ terakan_vk_GetPhysicalDeviceImageFormatProperties2(
    case VK_IMAGE_TYPE_3D:
       image_format_properties.maxExtent.height = TERAKAN_IMAGE_MAX_WIDTH_HEIGHT;
       image_format_properties.maxExtent.depth =
-         (pImageFormatInfo->usage & VK_IMAGE_USAGE_STORAGE_BIT) ||
+         (usage & VK_IMAGE_USAGE_STORAGE_BIT) ||
                (is_target && (pImageFormatInfo->flags & VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT))
             ? TERAKAN_IMAGE_MAX_TARGET_SLICES
             : TERAKAN_IMAGE_MAX_SLICES;

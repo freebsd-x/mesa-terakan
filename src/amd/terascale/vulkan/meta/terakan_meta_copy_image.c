@@ -566,7 +566,8 @@ terakan_vk_CmdCopyImage2(VkCommandBuffer const commandBuffer,
     * in all others.
     */
    if (samples_log2 != 0u &&
-       (dst_image->vk.usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0) {
+       (terakan_vk_image_usage_of_all_aspects(&dst_image->vk) &
+        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0) {
       terakan_meta_copy_multisampled_image_to_db(command_writer, dst_image, src_image,
                                                  pCopyImageInfo->regionCount,
                                                  pCopyImageInfo->pRegions);
@@ -659,11 +660,13 @@ terakan_vk_CmdCopyImage2(VkCommandBuffer const commandBuffer,
          src_descriptor_create_info.view_format = terakan_meta_transfer_image_block_format(
             terascale_format_bytes_per_block[src_descriptor_create_info.surface->format.format]);
 #if UTIL_ARCH_BIG_ENDIAN
-         if (terakan_vk_image_is_little_endian(dst_image->vk.usage)) {
+         if (terakan_vk_image_is_little_endian(
+             terakan_vk_image_usage_of_all_aspects(&dst_image->vk))) {
             dst_descriptor_create_info.view_format.host_endian_swap =
                dst_descriptor_create_info.surface->format.host_endian_swap;
          }
-         if (terakan_vk_image_is_little_endian(src_image->vk.usage)) {
+         if (terakan_vk_image_is_little_endian(
+             terakan_vk_image_usage_of_all_aspects(&src_image->vk))) {
             src_descriptor_create_info.view_format.host_endian_swap =
                src_descriptor_create_info.surface->format.host_endian_swap;
          }
