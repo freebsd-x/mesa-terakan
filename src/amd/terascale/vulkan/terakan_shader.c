@@ -566,6 +566,84 @@ terakan_shader_should_vectorize_buffer_load(unsigned const align_mul, unsigned c
           hole_size <= 0 && nir_combined_align(align_mul, align_offset) >= sizeof(uint32_t);
 }
 
+static bool
+terakan_shader_src_is_not_def(nir_src * const src, void * const def)
+{
+   return src->ssa != def;
+}
+
+/* Where a load of shared memory may be moved down to: the first use in the block, or `NULL` if
+ * there's anything before it that may depend on shared memory accesses being in order.
+ */
+static nir_instr *
+terakan_shader_shared_load_destination(nir_intrinsic_instr * const load)
+{
+   for (nir_instr * instr = nir_instr_next(&load->instr); instr != NULL;
+        instr = nir_instr_next(instr)) {
+      if (instr->type == nir_instr_type_phi || instr->type == nir_instr_type_jump ||
+          instr->type == nir_instr_type_call) {
+         return NULL;
+      }
+      if (!nir_foreach_src(instr, terakan_shader_src_is_not_def, &load->def)) {
+         return instr;
+      }
+      if (instr->type == nir_instr_type_intrinsic) {
+         nir_intrinsic_instr const * const intrinsic = nir_instr_as_intrinsic(instr);
+         switch (intrinsic->intrinsic) {
+         case nir_intrinsic_load_local_shared_r600:
+         case nir_intrinsic_load_buffer_resource_r600:
+         case nir_intrinsic_uav_instr_r600:
+         case nir_intrinsic_uav_returning_instr_r600:
+            break;
+         default:
+            if (!nir_intrinsic_can_reorder(nir_instr_as_intrinsic(instr))) {
+               return NULL;
+            }
+         }
+      }
+   }
+   return NULL;
+}
+
+/* A copy of a large structure from shared memory loads all of it before storing any of it, and the
+ * stores need every value in the same channel of a register, so there may be not enough registers.
+ * Load the values where they're used in blocks loading many of them.
+ */
+static bool
+terakan_shader_sink_shared_loads(nir_shader * const nir)
+{
+   unsigned const many_components = 64;
+   bool progress = false;
+   nir_foreach_function_impl(impl, nir) {
+      bool impl_progress = false;
+      nir_foreach_block(block, impl) {
+         unsigned num_components = 0;
+         nir_foreach_instr(instr, block) {
+            if (instr->type == nir_instr_type_intrinsic &&
+                nir_instr_as_intrinsic(instr)->intrinsic == nir_intrinsic_load_local_shared_r600) {
+               num_components += nir_instr_as_intrinsic(instr)->def.num_components;
+            }
+         }
+         if (num_components <= many_components) {
+            continue;
+         }
+         nir_foreach_instr_reverse_safe(instr, block) {
+            if (instr->type != nir_instr_type_intrinsic ||
+                nir_instr_as_intrinsic(instr)->intrinsic != nir_intrinsic_load_local_shared_r600) {
+               continue;
+            }
+            nir_instr * const destination =
+               terakan_shader_shared_load_destination(nir_instr_as_intrinsic(instr));
+            if (destination != NULL) {
+               impl_progress |= nir_instr_move(nir_before_instr(destination), instr);
+            }
+         }
+      }
+      progress |= nir_progress(impl_progress, impl, nir_metadata_control_flow);
+   }
+   return progress;
+}
+
 struct terakan_nir_lower_and_optimize_post_link_result
 terakan_nir_lower_and_optimize_post_link(
    nir_shader * const nir,
@@ -796,6 +874,10 @@ terakan_nir_lower_and_optimize_post_link(
          NIR_PASS(_, nir, nir_opt_dce);
          NIR_PASS(_, nir, nir_opt_cse);
       } while (late_algebraic_progress);
+   }
+
+   if (nir->info.stage == MESA_SHADER_COMPUTE) {
+      NIR_PASS(_, nir, terakan_shader_sink_shared_loads);
    }
 
    /* Convert booleans to integers when nothing may insert comparisons or selections anymore. */
