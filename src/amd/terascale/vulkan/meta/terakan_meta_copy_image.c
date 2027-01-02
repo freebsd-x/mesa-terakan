@@ -566,6 +566,8 @@ terakan_vk_CmdCopyImage2(VkCommandBuffer const commandBuffer,
    struct terakan_image_descriptor_create_info src_descriptor_create_info = {};
    terakan_vk_image_descriptor_create_info_set_image(&src_descriptor_create_info, src_image);
 
+   terakan_meta_image_copy_src_format_change(command_writer, src_image);
+
    /* Depth / stencil images are written via the color buffer too. */
    enum terakan_barrier_action_flags const post_copy_barrier_actions =
       TERAKAN_BARRIER_ACTION_FLUSH_INV_CB_RTV_DATA |
@@ -738,6 +740,8 @@ terakan_vk_CmdCopyImage2(VkCommandBuffer const commandBuffer,
          } while (dst_descriptor_create_info.subresource_range.max_depth_or_layer_count != 0);
       }
    }
+
+   terakan_meta_image_copy_src_format_change(command_writer, src_image);
 }
 
 void

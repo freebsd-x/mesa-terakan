@@ -744,6 +744,8 @@ terakan_vk_CmdCopyImageToBuffer2(VkCommandBuffer const commandBuffer,
       .attrib = TERAKAN_COLOR_DESCRIPTOR_BUFFER_UAV_ATTRIB,
    };
 
+   terakan_meta_image_copy_src_format_change(command_writer, image);
+
    command_writer->post_buffer_copy_write_barrier_actions |=
       TERAKAN_BARRIER_ACTION_FLUSH_INV_CB_UAV | TERAKAN_BARRIER_ACTION_PARTIAL_FLUSH_CP_THROUGH_PS;
 
@@ -848,4 +850,6 @@ terakan_vk_CmdCopyImageToBuffer2(VkCommandBuffer const commandBuffer,
          command_writer, region_image.rect_blocks,
          region_image.image_descriptor_create_info.subresource_range.max_depth_or_layer_count);
    }
+
+   terakan_meta_image_copy_src_format_change(command_writer, image);
 }

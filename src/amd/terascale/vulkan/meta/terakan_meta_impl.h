@@ -48,6 +48,7 @@
 #include "util/format/u_formats.h"
 #include "util/macros.h"
 #include "util/u_endian.h"
+#include "vk_format.h"
 
 #include <assert.h>
 #include <stdbool.h>
@@ -571,6 +572,21 @@ terakan_meta_transfer_expand_3x_uav(unsigned const bytes_per_surfel)
                      TERAKAN_COLOR_DESCRIPTOR_BUFFER_UAV_INFO_CONST_FIELDS;
    descriptor.attrib = TERAKAN_COLOR_DESCRIPTOR_BUFFER_UAV_ATTRIB;
    return descriptor;
+}
+
+/* Call before and after copying from an image. Compressed ones are read via uncompressed formats, but
+ * in the texture cache, there may be blocks of them decoded for sampling, and the other way around.
+ * They are found by the address, and no barrier is needed between two reads in Vulkan.
+ */
+static inline void
+terakan_meta_image_copy_src_format_change(struct terakan_gfx_command_writer * const command_writer,
+                                          struct terakan_vk_image const * const src_image)
+{
+   if (vk_format_is_compressed(src_image->vk.format)) {
+      command_writer->pending_barrier_actions |=
+         TERAKAN_BARRIER_ACTION_PARTIAL_FLUSH_CP_THROUGH_PS |
+         TERAKAN_BARRIER_ACTION_PARTIAL_FLUSH_CS | TERAKAN_BARRIER_ACTION_INV_TC;
+   }
 }
 
 void terakan_meta_copy_expand_3x_buffer_to_image(
