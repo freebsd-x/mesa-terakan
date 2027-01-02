@@ -92,17 +92,17 @@ terakan_vk_GetDeviceBufferMemoryRequirements(VkDevice const deviceHandle,
                                              VkDeviceBufferMemoryRequirements const * const pInfo,
                                              VkMemoryRequirements2 * const pMemoryRequirements)
 {
-   pMemoryRequirements->memoryRequirements.size = pInfo->pCreateInfo->size;
-
    VkDeviceSize alignment;
    VkBufferUsageFlags const usage = pInfo->pCreateInfo->usage;
    /* From the largest to the smallest alignment. */
    if (usage & VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT) {
       alignment = TERAKAN_KCACHE_HW_LINE_BYTES;
    } else if (usage &
-              (VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT)) {
+              (VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT |
+               VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT)) {
       /* Largest random access target element (R32G32B32A32) alignment, including for image to
-       * buffer transfers. Also query result copying may require an alignment of up to 8 bytes.
+       * buffer transfers, and `minTexelBufferOffsetAlignment`. Also query result copying may
+       * require an alignment of up to 8 bytes.
        */
       alignment = sizeof(uint32_t) * 4;
    } else {
@@ -117,6 +117,8 @@ terakan_vk_GetDeviceBufferMemoryRequirements(VkDevice const deviceHandle,
       alignment = sizeof(uint32_t);
    }
    pMemoryRequirements->memoryRequirements.alignment = alignment;
+   /* VK_KHR_maintenance4 needs exactly the size aligned to the alignment. */
+   pMemoryRequirements->memoryRequirements.size = align64(pInfo->pCreateInfo->size, alignment);
 
    struct terakan_physical_device const * const physical_device =
       terakan_device_physical_device(terakan_device_from_handle(deviceHandle));
