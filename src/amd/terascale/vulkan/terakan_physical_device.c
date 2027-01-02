@@ -883,8 +883,33 @@ terakan_physical_device_get_capabilities(
    /* VK_EXT_pipeline_creation_feedback (#193, Vulkan 1.3). */
    extensions_out->EXT_pipeline_creation_feedback = true;
 
+   /* VK_KHR_shader_terminate_invocation (#216, Vulkan 1.3). */
+   extensions_out->KHR_shader_terminate_invocation = true;
+   features_out->shaderTerminateInvocation = true;
+
+   /* VK_EXT_subgroup_size_control (#226, Vulkan 1.3). The only size is `subgroupSize`, all subgroups
+    * are always full.
+    */
+   extensions_out->EXT_subgroup_size_control = true;
+   features_out->subgroupSizeControl = true;
+   features_out->computeFullSubgroups = true;
+   properties_out->minSubgroupSize = 1;
+   properties_out->maxSubgroupSize = 1;
+   properties_out->maxComputeWorkgroupSubgroups = properties_out->maxComputeWorkGroupInvocations;
+   properties_out->requiredSubgroupSizeStages = VK_SHADER_STAGE_COMPUTE_BIT;
+
    /* VK_EXT_tooling_info (#246, Vulkan 1.3). */
    extensions_out->EXT_tooling_info = true;
+
+   /* VK_EXT_shader_demote_to_helper_invocation (#277, Vulkan 1.3). */
+   extensions_out->EXT_shader_demote_to_helper_invocation = true;
+   features_out->shaderDemoteToHelperInvocation = true;
+
+   /* VK_KHR_shader_integer_dot_product (#281, Vulkan 1.3). Done with multiplications, therefore
+    * none of the `Accelerated` properties.
+    */
+   extensions_out->KHR_shader_integer_dot_product = true;
+   features_out->shaderIntegerDotProduct = true;
 
    /* VK_KHR_shader_non_semantic_info (#294, Vulkan 1.3). */
    extensions_out->KHR_shader_non_semantic_info = true;
@@ -937,6 +962,14 @@ terakan_physical_device_get_capabilities(
    /* VK_EXT_depth_clip_control (#356). */
    extensions_out->EXT_depth_clip_control = true;
    features_out->depthClipControl = true;
+
+   /* VK_KHR_zero_initialize_workgroup_memory (#326, Vulkan 1.3). */
+   extensions_out->KHR_zero_initialize_workgroup_memory = true;
+   features_out->shaderZeroInitializeWorkgroupMemory = true;
+
+   /* VK_EXT_image_robustness (#336, Vulkan 1.3). */
+   extensions_out->EXT_image_robustness = true;
+   features_out->robustImageAccess = true;
 
    /* VK_KHR_format_feature_flags2 (#361, Vulkan 1.3). */
    extensions_out->KHR_format_feature_flags2 = true;

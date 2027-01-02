@@ -279,6 +279,10 @@ terakan_nir_from_spirv_pre_link(struct terakan_device * const device, size_t con
     */
 
    if (nir->info.stage == MESA_SHADER_FRAGMENT) {
+      /* `helperInvocationEXT` changes when the invocation is demoted, unlike `gl_HelperInvocation`.
+       */
+      NIR_PASS(_, nir, nir_lower_is_helper_invocation);
+
       /* Input attachments are fetched as the images they are, at the position of the fragment. */
       static nir_input_attachment_options const input_attachment_options = {};
       NIR_PASS(_, nir, nir_lower_input_attachments, &input_attachment_options);
@@ -377,6 +381,14 @@ terakan_nir_from_spirv_pre_link(struct terakan_device * const device, size_t con
                   glsl_get_natural_size_align_bytes);
       }
       NIR_PASS(_, nir, nir_lower_explicit_io, nir_var_mem_shared, nir_address_format_32bit_offset);
+      if (nir->info.zero_initialize_shared_memory && nir->info.shared_size != 0) {
+         unsigned const chunk_bytes = sizeof(uint32_t) * 4;
+         nir->info.shared_size = ALIGN_POT(nir->info.shared_size, chunk_bytes);
+         NIR_PASS(_, nir, nir_zero_initialize_shared_memory, nir->info.shared_size, chunk_bytes);
+         /* It uses the index of the invocation. */
+         static nir_lower_compute_system_values_options const zero_initialize_options = {};
+         NIR_PASS(_, nir, nir_lower_compute_system_values, &zero_initialize_options);
+      }
       NIR_PASS(_, nir, r600_lower_shared_io);
    }
 
