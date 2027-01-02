@@ -82,6 +82,28 @@ terakan_barrier_get_src_actions(struct terakan_gfx_command_writer const * const 
    src_stages = vk_expand_src_stage_flags2(src_stages);
    terakan_barrier_filter_access(&src_access, src_stages);
 
+   /* What only reads may be given without any access (waiting is enough before a write to the same
+    * memory), therefore wait for the stages themselves, not just for those with accesses.
+    */
+   if (src_stages &
+       (VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT |
+        VK_PIPELINE_STAGE_2_VERTEX_ATTRIBUTE_INPUT_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
+        VK_PIPELINE_STAGE_2_TESSELLATION_CONTROL_SHADER_BIT |
+        VK_PIPELINE_STAGE_2_TESSELLATION_EVALUATION_SHADER_BIT |
+        VK_PIPELINE_STAGE_2_GEOMETRY_SHADER_BIT)) {
+      actions |= TERAKAN_BARRIER_ACTION_PARTIAL_FLUSH_CP_THROUGH_VS;
+   }
+   if (src_stages & (VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COPY_BIT |
+                     VK_PIPELINE_STAGE_2_BLIT_BIT | VK_PIPELINE_STAGE_2_RESOLVE_BIT)) {
+      actions |= TERAKAN_BARRIER_ACTION_PARTIAL_FLUSH_CP_THROUGH_PS;
+   }
+   if (src_stages & VK_PIPELINE_STAGE_2_COPY_BIT) {
+      actions |= TERAKAN_BARRIER_ACTION_SYNC_ME_TO_CP_DMA;
+   }
+   if (src_stages & VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT) {
+      actions |= TERAKAN_BARRIER_ACTION_PARTIAL_FLUSH_CS;
+   }
+
    if (src_access & (VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_INDEX_READ_BIT |
                      VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT)) {
       actions |= TERAKAN_BARRIER_ACTION_PARTIAL_FLUSH_CP_THROUGH_VS;
@@ -132,10 +154,12 @@ terakan_barrier_get_src_actions(struct terakan_gfx_command_writer const * const 
                            VK_IMAGE_ASPECT_PLANE_1_BIT | VK_IMAGE_ASPECT_PLANE_2_BIT)) != 0;
       bool const for_depth_stencil_image =
          (image_aspects & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)) != 0;
+      /* Filling a buffer may be considered both a copy and a clear. */
+      if (for_buffer &&
+          (src_stages & (VK_PIPELINE_STAGE_2_COPY_BIT | VK_PIPELINE_STAGE_2_CLEAR_BIT))) {
+         actions |= command_writer->post_buffer_copy_write_barrier_actions;
+      }
       if (src_stages & VK_PIPELINE_STAGE_2_COPY_BIT) {
-         if (for_buffer) {
-            actions |= command_writer->post_buffer_copy_write_barrier_actions;
-         }
          if (for_color_image) {
             actions |= command_writer->post_color_image_copy_write_barrier_actions;
          }

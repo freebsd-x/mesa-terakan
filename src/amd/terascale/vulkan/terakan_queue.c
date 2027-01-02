@@ -168,10 +168,13 @@ terakan_queue_get_graphics_signal_indirect_buffer(
                                  VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT)) != 0;
    bool const flush_rtv =
       (expanded_signal_stages &
-       (VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_2_BLIT_BIT)) != 0;
+       (VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_2_BLIT_BIT |
+        VK_PIPELINE_STAGE_2_RESOLVE_BIT | VK_PIPELINE_STAGE_2_CLEAR_BIT)) != 0;
+   /* Depth / stencil images are cleared as the depth / stencil buffer or as color ones. */
    bool const flush_db =
-      (expanded_signal_stages & (VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT |
-                                 VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT)) != 0;
+      (expanded_signal_stages &
+       (VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT |
+        VK_PIPELINE_STAGE_2_CLEAR_BIT)) != 0;
 
    if (flush_uav) {
       cp_coher_cntl_cb_db_dest_base_ena |=
@@ -267,8 +270,6 @@ terakan_queue_get_graphics_signal_indirect_buffer(
    }
 
    /* VK_PIPELINE_STAGE_2_COPY_BIT is flushed in command buffer ending. */
-
-   /* TODO(Triang3l): VK_PIPELINE_STAGE_2_CLEAR_BIT. */
 
    cp_coher_cntl |= cp_coher_cntl_cb_db_dest_base_ena;
    if (cp_coher_cntl) {
