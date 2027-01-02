@@ -486,14 +486,15 @@ ValueFactory::src_vec4(const nir_src& source, Pin pin, const RegisterVec4::Swizz
    if (sel < 0)
       UNREACHABLE("source vector without valid components");
 
+   /* Keep the constants (4 for zero, 5 for one) and 7 for unused as requested. */
    if (!sx)
-      sx = new Register(sel, 7, pin);
+      sx = new Register(sel, swz[0], pin);
    if (!sy)
-      sy = new Register(sel, 7, pin);
+      sy = new Register(sel, swz[1], pin);
    if (!sz)
-      sz = new Register(sel, 7, pin);
+      sz = new Register(sel, swz[2], pin);
    if (!sw)
-      sw = new Register(sel, 7, pin);
+      sw = new Register(sel, swz[3], pin);
 
    return RegisterVec4(sx, sy, sz, sw, pin);
 }

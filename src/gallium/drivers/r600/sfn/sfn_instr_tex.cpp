@@ -780,14 +780,18 @@ TexInstr::emit_tex_sample(nir_tex_instr *tex, Shader& shader)
             tex->src[nir_tex_instr_src_index(tex,
                                              axis ? nir_tex_src_ddy : nir_tex_src_ddx)]
                .src;
+         /* The unused components must be zero, not unspecified: a 1D texture may be accessed as a 2D
+          * one, and a gradient along Y would change the level of detail.
+          */
+         RegisterVec4::Swizzle gradient_swizzle{4, 4, 4, 4};
+         for (uint8_t i = 0; i < gradient_src.ssa->num_components; ++i) {
+            gradient_swizzle[i] = i;
+         }
          const auto set_gradient_ir = new TexInstr(
             axis ? set_gradient_v : set_gradient_h,
             empty_dst,
             {7, 7, 7, 7},
-            vf.src_vec4(
-               gradient_src,
-               pin_group,
-               RegisterVec4::s_num_components_swizzles[gradient_src.ssa->num_components]),
+            vf.src_vec4(gradient_src, pin_group, gradient_swizzle),
             0,
             nullptr);
          set_gradient_ir->set_always_keep();
