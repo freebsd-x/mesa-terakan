@@ -628,6 +628,14 @@ terakan_nir_lower_and_optimize_post_link(
     */
    NIR_PASS(_, nir, nir_opt_dce);
    NIR_PASS(_, nir, nir_opt_large_constants, glsl_get_natural_size_align_bytes, 16);
+   /* Small tables may become shifts of a 64-bit constant, which the backend doesn't support. */
+   {
+      bool progress = false;
+      NIR_PASS(progress, nir, nir_lower_int64);
+      if (progress) {
+         NIR_PASS(_, nir, nir_opt_algebraic);
+      }
+   }
    /* Lower immediate constant loads to scalar to vectorize later according to the backend access
     * requirements.
     */
