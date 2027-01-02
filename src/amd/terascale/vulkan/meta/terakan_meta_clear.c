@@ -542,7 +542,8 @@ terakan_vk_CmdClearDepthStencilImage(VkCommandBuffer const commandBuffer, VkImag
    /* Cleared by drawing into the image as the depth / stencil buffer, like
     * `terakan_vk_CmdClearAttachments` does, but for every mip level and layer of each range, and
     * outside a render pass instance. Images that are not for use as a depth / stencil attachment (DB
-    * has requirements for images beyond those of TC and CB) are cleared through the color buffer.
+    * has requirements for images beyond those of TC and CB) are cleared through the color buffer, as
+    * well as 3D images, all slices of which are to be cleared: views for drawing can't be made of them.
     */
    struct terakan_gfx_command_writer * const command_writer =
       terakan_vk_command_buffer_from_handle(commandBuffer)->core.command_writer.gfx;
@@ -561,7 +562,8 @@ terakan_vk_CmdClearDepthStencilImage(VkCommandBuffer const commandBuffer, VkImag
          : NULL;
 
    if (!(terakan_vk_image_usage_of_all_aspects(&image->vk) &
-         VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)) {
+         VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) ||
+       image->extent.is_3d) {
       if (depth_surface != NULL) {
          enum pipe_format const depth_format =
             vk_format_to_pipe_format(vk_format_depth_only(image->vk.format));
