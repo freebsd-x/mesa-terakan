@@ -118,6 +118,7 @@ libterakan_files = files(
   'terakan_vk_image.c',
   'terakan_vk_image.h',
   'terakan_vk_pipeline_compute.c',
+  'terakan_vk_pipeline_creation.h',
   'terakan_vk_pipeline_graphics.c',
   'terakan_vk_pipeline_graphics.h',
   'terakan_vk_pipeline_layout.c',

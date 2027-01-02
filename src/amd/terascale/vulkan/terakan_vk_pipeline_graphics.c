@@ -28,6 +28,7 @@
 #include "terakan_vk_command_buffer.h"
 #include "terakan_vk_entrypoints.h"
 #include "terakan_vk_image.h"
+#include "terakan_vk_pipeline_creation.h"
 #include "terakan_vk_pipeline_layout.h"
 #include "terakan_vk_shader.h"
 #include "terakan_vk_state.h"
@@ -1372,12 +1373,16 @@ terakan_vk_CreateGraphicsPipelines(VkDevice const deviceHandle, VkPipelineCache 
    for (pipeline_index = 0; pipeline_index < createInfoCount; ++pipeline_index) {
       struct terakan_vk_pipeline_graphics * pipeline = NULL;
       VkGraphicsPipelineCreateInfo const * const create_info = &pCreateInfos[pipeline_index];
+      VkPipelineCreateFlags2KHR const create_flags = vk_graphics_pipeline_create_flags(create_info);
+      int64_t const start_nanoseconds = os_time_get_nano();
       VkResult const pipeline_result =
-         terakan_vk_pipeline_graphics_create(device, create_info, pAllocator, &pipeline);
+         terakan_vk_pipeline_creation_must_not_compile(create_flags)
+            ? VK_PIPELINE_COMPILE_REQUIRED
+            : terakan_vk_pipeline_graphics_create(device, create_info, pAllocator, &pipeline);
+      terakan_vk_pipeline_creation_write_feedback(create_info->pNext, start_nanoseconds);
       if (pipeline_result != VK_SUCCESS) {
-         result = pipeline_result;
-         if (vk_graphics_pipeline_create_flags(create_info) &
-             VK_PIPELINE_CREATE_2_EARLY_RETURN_ON_FAILURE_BIT_KHR) {
+         result = terakan_vk_pipeline_creation_combine_results(result, pipeline_result);
+         if (create_flags & VK_PIPELINE_CREATE_2_EARLY_RETURN_ON_FAILURE_BIT_KHR) {
             break;
          }
          pPipelines[pipeline_index] = VK_NULL_HANDLE;

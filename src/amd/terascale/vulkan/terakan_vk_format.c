@@ -474,6 +474,15 @@ terakan_vk_GetImageSparseMemoryRequirements2(
 }
 
 VKAPI_ATTR void VKAPI_CALL
+terakan_vk_GetDeviceImageSparseMemoryRequirements(
+   UNUSED VkDevice const device, UNUSED VkDeviceImageMemoryRequirements const * const pInfo,
+   uint32_t * const pSparseMemoryRequirementCount,
+   UNUSED VkSparseImageMemoryRequirements2 * const pSparseMemoryRequirements)
+{
+   *pSparseMemoryRequirementCount = 0;
+}
+
+VKAPI_ATTR void VKAPI_CALL
 terakan_vk_GetPhysicalDeviceSparseImageFormatProperties2(
    UNUSED VkPhysicalDevice const physicalDevice,
    UNUSED VkPhysicalDeviceSparseImageFormatInfo2 const * const pFormatInfo,

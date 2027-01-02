@@ -25,6 +25,7 @@
 #include "terakan_shader.h"
 #include "terakan_vk_command_buffer.h"
 #include "terakan_vk_entrypoints.h"
+#include "terakan_vk_pipeline_creation.h"
 #include "terakan_vk_pipeline_layout.h"
 
 #include "util/macros.h"
@@ -121,7 +122,7 @@ terakan_vk_pipeline_compute_create(struct terakan_device * const device,
    } else {
       VkShaderModuleCreateInfo const * const shader_module_create_info =
          vk_find_struct_const(create_info->stage.pNext, SHADER_MODULE_CREATE_INFO);
-      if (likely(shader_module_create_info == NULL)) {
+      if (likely(shader_module_create_info != NULL)) {
          spirv_size_bytes = shader_module_create_info->codeSize;
          spirv = shader_module_create_info->pCode;
       } else {
@@ -277,12 +278,16 @@ terakan_vk_CreateComputePipelines(VkDevice const deviceHandle, VkPipelineCache c
    for (pipeline_index = 0; pipeline_index < createInfoCount; ++pipeline_index) {
       struct terakan_vk_pipeline_compute * pipeline = NULL;
       VkComputePipelineCreateInfo const * const create_info = &pCreateInfos[pipeline_index];
+      VkPipelineCreateFlags2KHR const create_flags = vk_compute_pipeline_create_flags(create_info);
+      int64_t const start_nanoseconds = os_time_get_nano();
       VkResult const pipeline_result =
-         terakan_vk_pipeline_compute_create(device, create_info, pAllocator, &pipeline);
+         terakan_vk_pipeline_creation_must_not_compile(create_flags)
+            ? VK_PIPELINE_COMPILE_REQUIRED
+            : terakan_vk_pipeline_compute_create(device, create_info, pAllocator, &pipeline);
+      terakan_vk_pipeline_creation_write_feedback(create_info->pNext, start_nanoseconds);
       if (pipeline_result != VK_SUCCESS) {
-         result = pipeline_result;
-         if (vk_compute_pipeline_create_flags(create_info) &
-             VK_PIPELINE_CREATE_2_EARLY_RETURN_ON_FAILURE_BIT_KHR) {
+         result = terakan_vk_pipeline_creation_combine_results(result, pipeline_result);
+         if (create_flags & VK_PIPELINE_CREATE_2_EARLY_RETURN_ON_FAILURE_BIT_KHR) {
             break;
          }
          pPipelines[pipeline_index] = VK_NULL_HANDLE;

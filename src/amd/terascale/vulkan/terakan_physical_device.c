@@ -880,6 +880,27 @@ terakan_physical_device_get_capabilities(
    extensions_out->EXT_extended_dynamic_state = true;
    features_out->extendedDynamicState = true;
 
+   /* VK_EXT_pipeline_creation_feedback (#193, Vulkan 1.3). */
+   extensions_out->EXT_pipeline_creation_feedback = true;
+
+   /* VK_EXT_tooling_info (#246, Vulkan 1.3). */
+   extensions_out->EXT_tooling_info = true;
+
+   /* VK_KHR_shader_non_semantic_info (#294, Vulkan 1.3). */
+   extensions_out->KHR_shader_non_semantic_info = true;
+
+   /* VK_EXT_private_data (#296, Vulkan 1.3). */
+   extensions_out->EXT_private_data = true;
+   features_out->privateData = true;
+
+   /* VK_EXT_pipeline_creation_cache_control (#298, Vulkan 1.3). */
+   extensions_out->EXT_pipeline_creation_cache_control = true;
+   features_out->pipelineCreationCacheControl = true;
+
+   /* VK_KHR_synchronization2 (#315, Vulkan 1.3). */
+   extensions_out->KHR_synchronization2 = true;
+   features_out->synchronization2 = true;
+
    /* VK_KHR_map_memory2 (#272). */
    extensions_out->KHR_map_memory2 = true;
 
@@ -920,15 +941,20 @@ terakan_physical_device_get_capabilities(
    /* VK_KHR_format_feature_flags2 (#361, Vulkan 1.3). */
    extensions_out->KHR_format_feature_flags2 = true;
 
-   /* TODO(Triang3l): VK_EXT_extended_dynamic_state2 (#378, Vulkan 1.3) when all state is
-    * implemented.
-    */
+   /* VK_EXT_extended_dynamic_state2 (#378, Vulkan 1.3). No tessellation. */
+   extensions_out->EXT_extended_dynamic_state2 = true;
+   features_out->extendedDynamicState2 = true;
+   features_out->extendedDynamicState2LogicOp = true;
 
    /* VK_EXT_color_write_enable (#382). */
    extensions_out->EXT_color_write_enable = true;
    features_out->colorWriteEnable = true;
 
-   /* TODO(Triang3l): VK_KHR_maintenance4 (#414, Vulkan 1.3): maxBufferSize = UINT32_MAX. */
+   /* VK_KHR_maintenance4 (#414, Vulkan 1.3). */
+   extensions_out->KHR_maintenance4 = true;
+   features_out->maintenance4 = true;
+   /* More couldn't be bound to memory. */
+   properties_out->maxBufferSize = properties_out->maxMemoryAllocationSize;
    /* Addresses within buffers are limited to 32 bits in several places:
     * - Index buffer binding via INDEX_BASE.
     * - Wraparound in copying (most importantly image copying) not handled.
