@@ -644,6 +644,13 @@ terakan_image_surface_compute(
             level_extent_compute_pixels_expand_3x[axis] =
                util_next_power_of_two(level_extent_compute_pixels_expand_3x[axis]);
          }
+      } else if (block_height > 1 && level_extent_compute_pixels_expand_3x[2] > 1) {
+         /* For block-compressed formats, the texture fetch hardware rounds the height up to a power
+          * of two in the slice pitch of the base level too, for both 3D and array images (the row
+          * pitch is that of the descriptor). Measured on Whistler, `freebsd-x/tests/blocks.c`.
+          */
+         level_extent_compute_pixels_expand_3x[1] =
+            util_next_power_of_two(level_extent_compute_pixels_expand_3x[1]);
       }
 
       /* TODO(Triang3l): Accept the level 0 pitch externally, from BO metadata. */
@@ -966,6 +973,14 @@ terakan_image_create_srv_descriptor(
       "For non-array 1D and 2D SRVs, hardware texture sampling disregards `BASE_ARRAY` and even "
       "`TEX_DEPTH`. To use array texture functionality, the client API implementation must "
       "explicitly specify an array dimensionality when creating an SRV.");
+   if (origin_level == 0 && is_size_compatible_uncompressed_view &&
+       descriptor_depth_or_array_layers > 1u) {
+      /* The slice pitch of compressed images is calculated from the height rounded up to a power of
+       * two, but via an uncompressed format, it's calculated from the height as is. Such views are
+       * created only for copying, which doesn't use the size from the descriptor.
+       */
+      descriptor_height = surface_origin_level->aligned_extent_surfels[1];
+   }
    if (origin_level != 0) {
       /* The base level and mips are stored differently - the hardware rounds the extents up to
        * powers of 2 in memory addressing for mips, but not for the base level.
