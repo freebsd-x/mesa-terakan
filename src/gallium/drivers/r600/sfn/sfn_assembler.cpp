@@ -21,6 +21,7 @@
 #include "sfn_instr_tex.h"
 
 #include <tuple>
+#include <vector>
 
 namespace r600 {
 Assembler::Assembler(r600_shader *sh, const r600_shader_key& key):
@@ -92,6 +93,7 @@ public:
    
    std::set<int> vtx_fetch_results;
    std::set<int> tex_fetch_results;
+   std::vector<const TexInstr *> m_tex_setup;
 
    const VirtualValue *m_last_addr{nullptr};
 
@@ -342,10 +344,30 @@ AssemblerVisitor::visit(const TexInstr& tex_instr)
 {
    clear_states(sf_vtx | sf_alu);
 
-   if (tex_fetch_results.find(tex_instr.src().sel()) != tex_fetch_results.end()) {
+   /* The gradients and the offsets set are lost at the end of the clause, so it must not end before
+    * the instruction using them. Hold them back to check what the whole group reads before the first
+    * of it is added.
+    */
+   if (tex_instr.opcode() == TexInstr::set_gradient_h ||
+       tex_instr.opcode() == TexInstr::set_gradient_v ||
+       tex_instr.opcode() == TexInstr::set_offsets) {
+      m_tex_setup.push_back(&tex_instr);
+      return;
+   }
+
+   bool reads_result =
+      tex_fetch_results.find(tex_instr.src().sel()) != tex_fetch_results.end();
+   for (auto setup : m_tex_setup)
+      reads_result |= tex_fetch_results.find(setup->src().sel()) != tex_fetch_results.end();
+
+   if (reads_result) {
       m_bc.force_add_cf = 1;
       tex_fetch_results.clear();
    }
+
+   for (auto setup : m_tex_setup)
+      m_result &= emit_bytecode_tex(m_bc, *setup);
+   m_tex_setup.clear();
 
    if (tex_instr.dest_swizzle(0) < 4 && tex_instr.dest_swizzle(1) < 4 &&
        tex_instr.dest_swizzle(2) < 4 && tex_instr.dest_swizzle(3) < 4)
@@ -514,6 +536,7 @@ AssemblerVisitor::visit(const Block& block)
       if (!m_result)
          break;
    }
+   assert(!m_result || m_tex_setup.empty());
    m_require_alu_extended = false;
 }
 
