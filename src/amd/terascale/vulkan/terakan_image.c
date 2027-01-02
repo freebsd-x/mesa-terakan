@@ -490,7 +490,8 @@ terakan_image_surface_tiling_compute(
                macro_tiled_alignments.pitch_surfels, TERAKAN_IMAGE_SCANOUT_PITCH_ALIGNMENT_PIXELS);
          }
          /* Width or height below the alignment, or aligned size > 1.5 * unaligned size. */
-         if (width_blocks < macro_tiled_alignments.pitch_surfels ||
+         if (image_info->needs_separate_slices ||
+             width_blocks < macro_tiled_alignments.pitch_surfels ||
              height_blocks < macro_tiled_alignments.height_blocks ||
              2 * ALIGN_POT(width_blocks, macro_tiled_alignments.pitch_surfels) *
                    (uint64_t)ALIGN_POT(height_blocks, macro_tiled_alignments.height_blocks) >
@@ -973,13 +974,27 @@ terakan_image_create_srv_descriptor(
       "For non-array 1D and 2D SRVs, hardware texture sampling disregards `BASE_ARRAY` and even "
       "`TEX_DEPTH`. To use array texture functionality, the client API implementation must "
       "explicitly specify an array dimensionality when creating an SRV.");
+   uint32_t base_z_or_array_layer = descriptor_create_info->subresource_range.base_z_or_array_layer;
+   uint32_t base_slice_offset_bytes_shr8 = 0;
    if (origin_level == 0 && is_size_compatible_uncompressed_view &&
        descriptor_depth_or_array_layers > 1u) {
       /* The slice pitch of compressed images is calculated from the height rounded up to a power of
-       * two, but via an uncompressed format, it's calculated from the height as is. Such views are
-       * created only for copying, which doesn't use the size from the descriptor.
+       * two, but via an uncompressed format, it's calculated from the height as is.
        */
-      descriptor_height = surface_origin_level->aligned_extent_surfels[1];
+      if (surface_origin_level->array_mode <= V_028C70_ARRAY_1D_TILED_THIN1 &&
+          descriptor_create_info->subresource_range.max_depth_or_layer_count == 1u) {
+         /* Use the address of the slice itself. This keeps the height right for size queries and
+          * normalized coordinates in views created by applications, which have one layer due to
+          * VUID-VkImageViewCreateInfo-image-07072 (see `needs_separate_slices`).
+          */
+         base_slice_offset_bytes_shr8 =
+            (uint32_t)(surface_origin_level->slice_size_bytes_shr8 * base_z_or_array_layer);
+         base_z_or_array_layer = 0;
+         descriptor_depth_or_array_layers = 1;
+      } else {
+         /* For copying, which doesn't use the size from the descriptor. */
+         descriptor_height = surface_origin_level->aligned_extent_surfels[1];
+      }
    }
    if (origin_level != 0) {
       /* The base level and mips are stored differently - the hardware rounds the extents up to
@@ -1135,7 +1150,8 @@ terakan_image_create_srv_descriptor(
                             S_030004_TEX_DEPTH(descriptor_depth_or_array_layers - 1) |
                             S_030004_ARRAY_MODE(descriptor_array_mode);
    descriptor_out->srv[2] =
-      descriptor_create_info->image_memory_va_shr8 + (uint32_t)surface->offset_in_memory_bytes_shr8;
+      descriptor_create_info->image_memory_va_shr8 +
+      (uint32_t)surface->offset_in_memory_bytes_shr8 + base_slice_offset_bytes_shr8;
    descriptor_out->srv[4] =
       S_030010_FORMAT_COMP_X(view_format.channels_signed & (1u << 0)
                                 ? V_030010_SQ_FORMAT_COMP_SIGNED
@@ -1166,9 +1182,9 @@ terakan_image_create_srv_descriptor(
    descriptor_out->srv[5] =
       hw_dimensionality == V_030000_SQ_TEX_DIM_3D
          ? S_030014_LAST_ARRAY(descriptor_depth_or_array_layers - 1)
-         : S_030014_BASE_ARRAY(descriptor_create_info->subresource_range.base_z_or_array_layer) |
+         : S_030014_BASE_ARRAY(base_z_or_array_layer) |
               S_030014_LAST_ARRAY(
-                 descriptor_create_info->subresource_range.base_z_or_array_layer +
+                 base_z_or_array_layer +
                  (descriptor_create_info->subresource_range.max_depth_or_layer_count - 1));
    /* TODO(Triang3l): `MIN_LOD` for `VK_EXT_image_view_min_lod` (research the base level and out of
     * bounds behavior).
@@ -1193,7 +1209,8 @@ terakan_image_create_srv_descriptor(
    } else {
       if (extract_single_level) {
          descriptor_out->srv[3] = descriptor_create_info->image_memory_va_shr8 +
-                                  (uint32_t)surface_origin_level->offset_in_memory_bytes_shr8;
+                                  (uint32_t)surface_origin_level->offset_in_memory_bytes_shr8 +
+                                  base_slice_offset_bytes_shr8;
          if (origin_level != 0) {
             descriptor_out->srv[4] |= S_030010_BASE_LEVEL(1);
             descriptor_out->srv[5] |= S_030014_LAST_LEVEL(1);

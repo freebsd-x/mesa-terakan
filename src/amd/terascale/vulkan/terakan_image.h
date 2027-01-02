@@ -111,6 +111,11 @@ struct terakan_image_surface_compute_image_info {
    uint8_t combined_depth_bytes_per_sample_for_db;
 
    bool is_used_by_scanout;
+
+   /* The slices must be stored independently of each other, so that one can be accessed by its own
+    * address (banks are rotated between the slices of macro-tiled images).
+    */
+   bool needs_separate_slices;
 };
 
 struct terakan_image_surface_tiling {

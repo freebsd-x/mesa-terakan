@@ -135,6 +135,11 @@ terakan_vk_image_surface_set_compute(VkImageCreateInfo const * const image_creat
       .is_used_by_db = (image_usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0,
 
       .is_used_by_scanout = wsi_info != NULL && wsi_info->scanout,
+
+      /* See `terakan_image_create_srv_descriptor`. */
+      .needs_separate_slices =
+         (image_create_info->flags & VK_IMAGE_CREATE_BLOCK_TEXEL_VIEW_COMPATIBLE_BIT) != 0 &&
+         vk_format_is_compressed(image_create_info->format) && image_create_info->arrayLayers > 1u,
    };
 
    if (surface_image_info.is_used_by_db &&
