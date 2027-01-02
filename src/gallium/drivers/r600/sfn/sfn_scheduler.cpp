@@ -1520,6 +1520,10 @@ BlockScheduler::collect_ready_alu_vec(std::list<AluInstr *>& ready,
           */
          if ((*i)->has_alu_flag(alu_lds_address)) {
             if (m_lds_addr_count > 64) {
+               /* What is held back here must not use up the lookahead, otherwise the
+                * LDS instructions that free the address registers may never be reached.
+                */
+               --max_check;
                ++i;
                continue;
             } else {
