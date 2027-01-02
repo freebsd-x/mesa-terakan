@@ -44,7 +44,7 @@ extern "C" {
 #define TERAKAN_USE_WSI_PLATFORM
 #endif
 
-#define TERAKAN_API_VERSION VK_MAKE_API_VERSION(0, 1, 1, VK_HEADER_VERSION)
+#define TERAKAN_API_VERSION VK_MAKE_API_VERSION(0, 1, 2, VK_HEADER_VERSION)
 
 VkResult terakan_vk_result_from_core(enum terakan_result result);
 
