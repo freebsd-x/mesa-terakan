@@ -226,6 +226,7 @@ public:
    // Needed for keeping the memory access in order
    void chain_scratch_read(Instr *instr);
    void chain_ssbo_read(Instr *instr);
+   void chain_rat_return(Instr *rat_instr, Instr *fetch_instr);
 
    virtual uint32_t enabled_stream_buffers_mask() const { return 0; }
 
@@ -436,6 +437,7 @@ private:
       Instr *last_scratch_instr{nullptr};
       Instr *last_gds_instr{nullptr};
       Instr *last_ssbo_instr{nullptr};
+      Instr *last_rat_return_fetch{nullptr};
       Instr *last_kill_instr{nullptr};
       Instr *last_lds_access{nullptr};
       Instr *last_group_barrier{nullptr};

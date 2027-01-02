@@ -791,6 +791,7 @@ RatInstr::emit_uav_instr(nir_intrinsic_instr *intrin, Shader& shader)
 
       fetch_instr->add_required_instr(uav_instr);
       shader.chain_ssbo_read(fetch_instr);
+      shader.chain_rat_return(uav_instr, fetch_instr);
 
       shader.emit_instruction(fetch_instr);
    }
@@ -998,6 +999,7 @@ RatInstr::emit_ssbo_atomic_op(nir_intrinsic_instr *intr, Shader& shader)
          fetch->set_fetch_flag(FetchInstr::alt_const);
       fetch->add_required_instr(wait);
       shader.chain_ssbo_read(fetch);
+      shader.chain_rat_return(atomic, fetch);
       shader.emit_instruction(fetch);
    }
 
@@ -1175,6 +1177,7 @@ RatInstr::emit_image_load_or_atomic(nir_intrinsic_instr *intrin, Shader& shader)
 
       shader.emit_instruction(fetch);
       shader.chain_ssbo_read(fetch);
+      shader.chain_rat_return(atomic, fetch);
    }
 
    return true;

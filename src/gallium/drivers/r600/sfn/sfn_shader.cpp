@@ -1398,6 +1398,18 @@ Shader::chain_ssbo_read(Instr *instr)
    m_chain_instr.apply(instr, &m_chain_instr.last_ssbo_instr);
 }
 
+/* All instructions that return a value write it to the same place, so the next one must wait until
+ * the previous value has been fetched. The chain of memory accesses alone isn't enough for that,
+ * because typed stores in it may be scheduled before what they require.
+ */
+void
+Shader::chain_rat_return(Instr *rat_instr, Instr *fetch_instr)
+{
+   if (m_chain_instr.last_rat_return_fetch)
+      rat_instr->add_required_instr(m_chain_instr.last_rat_return_fetch);
+   m_chain_instr.last_rat_return_fetch = fetch_instr;
+}
+
 bool
 Shader::emit_wait_ack()
 {
